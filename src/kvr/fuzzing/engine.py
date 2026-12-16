@@ -9,8 +9,10 @@ Die Engine kennt das Target nur ueber die abstrakte ``Target``-Schnittstelle.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -18,7 +20,9 @@ from pathlib import Path
 
 from kvr.config import FuzzingConfig
 from kvr.fuzzing.corpus import Corpus
+from kvr.fuzzing.dictionary import Dictionary
 from kvr.fuzzing.mutator import Mutator
+from kvr.fuzzing.scheduler import CorpusEntry, rarity_weights, weighted_choice
 from kvr.targets.base import Target
 
 log = logging.getLogger("kvr.engine")
@@ -55,10 +59,18 @@ class FuzzEngine:
         self.config = config
         self.crashes_dir = Path(crashes_dir)
         self.dry_run = dry_run
-        self.mutator = Mutator(seed=config.seed, max_size=config.max_input_size)
         self.corpus = Corpus(corpus_dir)
         self.stats = FuzzStats()
         self._seen_pcs: set[int] = set()  # bisher beobachtete Kernel-PCs
+        self._seen_crashes: set[str] = set()  # Signaturen bereits gespeicherter Crashes
+
+        # Dictionary aus Target-Tokens und optionaler Datei aufbauen.
+        dictionary = Dictionary(target.dictionary_tokens())
+        if config.dict_path:
+            dictionary.extend(Dictionary.from_file(config.dict_path).tokens)
+        self.mutator = Mutator(
+            seed=config.seed, max_size=config.max_input_size, dictionary=dictionary
+        )
 
     def run(self) -> FuzzStats:
         """Fuzzing-Schleife starten. Liefert die Laufstatistik."""
@@ -99,13 +111,17 @@ class FuzzEngine:
             self.corpus.add(self.mutator.random_bytes())
 
     def _loop(self) -> None:
-        pool = self.corpus.load() or [b"\x00"]
+        entries = self.corpus.load_entries() or [CorpusEntry(data=b"\x00")]
+        for entry in entries:
+            self._seen_pcs |= entry.coverage
+        weights = rarity_weights(entries)
         iterations = self.config.iterations
         i = 0
         while iterations == 0 or i < iterations:
             i += 1
-            base = pool[self.mutator.rng.randrange(len(pool))]
-            payload = self.mutator.mutate(base)
+            base = weighted_choice(self.mutator.rng, entries, weights)
+            base.chosen += 1
+            payload = self.mutator.mutate(base.data)
 
             if self.dry_run:
                 self.stats.executions += 1
@@ -116,18 +132,30 @@ class FuzzEngine:
             if result.timed_out:
                 self.stats.timeouts += 1
             if result.crashed:
-                self.stats.crashes += 1
-                self._save_crash(payload, result)
-                pool.append(payload)  # crashende Eingabe weiter mutieren
+                # Nur eindeutige Crashes speichern (sonst flutet ein re-crashendes
+                # Mutant das Verzeichnis). stats.crashes = Anzahl eindeutiger Crashes.
+                sig = self._crash_signature(result)
+                if sig not in self._seen_crashes:
+                    self._seen_crashes.add(sig)
+                    self.stats.crashes += 1
+                    self._save_crash(payload, result)
 
-            # Coverage-Feedback: neue Kernel-PCs -> Eingabe ist "interessant".
+            # Coverage-Feedback: neue PCs -> Eingabe ist "interessant".
             if result.coverage:
                 new = result.coverage - self._seen_pcs
                 if new:
                     self._seen_pcs |= new
-                    self.corpus.add(payload)
-                    pool.append(payload)
+                    self.corpus.add(payload, coverage=result.coverage)
+                    entries.append(CorpusEntry(data=payload, coverage=result.coverage))
+                    weights = rarity_weights(entries)  # nur bei neuem Fund neu gewichten
                     self.stats.new_finds += 1
+
+    @staticmethod
+    def _crash_signature(result) -> str:
+        """Normalisierte Signatur eines Crashes (Adressen/Zahlen entfernt)."""
+        norm = re.sub(r"0x[0-9a-fA-F]+", "0xADDR", result.output.lower())
+        norm = re.sub(r"\d+", "N", norm)
+        return hashlib.sha1(norm.encode()).hexdigest()
 
     def _save_crash(self, payload: bytes, result) -> None:
         crash_id = uuid.uuid4().hex[:12]

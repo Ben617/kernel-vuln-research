@@ -6,6 +6,7 @@ Befehle:
     kvr fuzz   [opts]        Fuzzing-Lauf starten
     kvr triage [opts]        Crash-Verzeichnis auswerten
     kvr report --crash FILE  Report aus einem Crash erzeugen
+    kvr minimize             Korpus auf coverage-aequivalente Teilmenge reduzieren
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ from rich.table import Table
 from kvr import __version__
 from kvr.config import load_config
 from kvr.core.session import Session
+from kvr.fuzzing.corpus import Corpus
+from kvr.fuzzing.scheduler import minimize_corpus
 from kvr.logging_setup import setup_logging
 from kvr.reporting.report import write_report
 from kvr.targets import available_targets
@@ -129,6 +132,31 @@ def report(
     obj = analyzer.analyze(Crash.from_meta_file(crash))
     path = write_report(obj, session.config.engagement, session.reports_dir)
     console.print(f"[green]Report geschrieben:[/] {path}")
+
+
+@app.command()
+def minimize(
+    config_path: Path | None = typer.Option(None, "--config", "-c"),
+) -> None:
+    """Korpus minimieren: redundante Eingaben (ohne neue Coverage) entfernen."""
+    session = _load(config_path)
+    corpus = Corpus(session.corpus_dir)
+    entries = corpus.load_entries()
+    cov_entries = [e for e in entries if e.coverage]
+    if not cov_entries:
+        console.print("[yellow]Keine Coverage-Metadaten im Korpus – nichts zu minimieren.[/]")
+        raise typer.Exit()
+
+    kept = {e.path for e in minimize_corpus(cov_entries)}
+    removed = 0
+    for entry in cov_entries:
+        if entry.path not in kept and entry.path is not None:
+            corpus.remove(entry.path)
+            removed += 1
+    console.print(
+        f"[green]Minimiert[/]: {len(cov_entries)} coverage-Eingaben -> {len(kept)} "
+        f"({removed} entfernt)."
+    )
 
 
 if __name__ == "__main__":
