@@ -29,8 +29,11 @@ target:
   os: "linux"            # linux | windows
   # Linux-spezifisch
   linux:
-    interface: "syscall" # syscall | ioctl | procfs
-    device: null         # z.B. /dev/foo fuer ioctl-Fuzzing
+    interface: "ioctl"       # syscall | ioctl | procfs
+    device: "/dev/null"      # Geraet (ioctl) bzw. /proc|/sys-Pfad (procfs)
+    ioctl_requests: []       # optionale Positivliste von request-Codes; leer = aus Payload
+    allowed_syscalls: []     # PFLICHT fuer interface=syscall, z.B. [16]  # 16 = ioctl
+    kmsg: true               # Crash-Erkennung ueber /dev/kmsg (meist root noetig)
   # Windows-spezifisch
   windows:
     interface: "ioctl"   # ioctl | syscall

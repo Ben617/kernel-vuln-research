@@ -35,7 +35,16 @@ class LoggingConfig(BaseModel):
 
 class LinuxTargetConfig(BaseModel):
     interface: Literal["syscall", "ioctl", "procfs"] = "syscall"
+    # Geraete-/procfs-Pfad fuer interface=ioctl bzw. interface=procfs.
     device: Optional[str] = None
+    # Optionale Positivliste von ioctl-request-Codes. Leer = Code aus den ersten
+    # 4 Payload-Bytes ableiten.
+    ioctl_requests: list[int] = Field(default_factory=list)
+    # PFLICHT fuer interface=syscall: erlaubte Syscall-Nummern. Aus Sicherheits-
+    # gruenden werden niemals beliebige Syscalls gefeuert.
+    allowed_syscalls: list[int] = Field(default_factory=list)
+    # Crash-Erkennung ueber /dev/kmsg (KASAN/BUG/Oops ...). Braucht i.d.R. root.
+    kmsg: bool = True
 
 
 class WindowsTargetConfig(BaseModel):

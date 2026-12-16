@@ -68,12 +68,15 @@ def fuzz(
     if iterations is not None:
         session.config.fuzzing.iterations = iterations
 
-    target = session.build_target(os_name)
-    engine = session.build_engine(target, dry_run=dry_run)
-
     console.print(f"[bold]Engagement:[/] {session.config.engagement.name} "
                   f"({session.config.engagement.authorization})")
-    stats = engine.run()
+    try:
+        target = session.build_target(os_name)
+        engine = session.build_engine(target, dry_run=dry_run)
+        stats = engine.run()
+    except RuntimeError as exc:
+        console.print(f"[red]Abbruch:[/] {exc}")
+        raise typer.Exit(code=1)
 
     console.print(
         f"[green]Lauf beendet[/]: {stats.executions} Ausfuehrungen, "

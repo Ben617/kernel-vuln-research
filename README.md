@@ -76,9 +76,27 @@ ruff check src    # Lint
 mypy src          # Typpruefung
 ```
 
+## Linux-Target
+
+`targets/linux.py` ist real implementiert (Ausfuehrung nur unter Linux, am
+besten in einer isolierten VM):
+
+- **ioctl** – `ioctl(2)` gegen `target.linux.device`; request-Code aus
+  `ioctl_requests` oder den ersten 4 Payload-Bytes, Rest = Argumentpuffer.
+- **syscall** – nur Nummern aus `target.linux.allowed_syscalls` (Pflicht-Positivliste).
+- **procfs** – schreibt den Payload in einen `/proc`-/`/sys`-Pfad.
+
+Crash-Erkennung ueber `/dev/kmsg` (KASAN/BUG/Oops/Panic; meist root noetig),
+plus SIGALRM-Timeout pro Testfall. Beispiel (in der VM):
+
+```bash
+# config/config.yaml: interface=ioctl, device=/dev/<treiber>
+sudo kvr fuzz --os linux --iterations 100000
+```
+
 ## Roadmap / naechste Schritte
 
-- `targets/linux.py`: echte syscall-/ioctl-Anbindung (z.B. via `ctypes`), Coverage ueber KCOV.
+- Coverage-gefuehrtes Fuzzing ueber KCOV (`/sys/kernel/debug/kcov`).
 - `targets/windows.py`: `DeviceIoControl` via `ctypes`/`pywin32`, optional WinAFL/kAFL-Anbindung.
 - `fuzzing/mutator.py`: struktur-bewusste Mutation, Grammatik/Dictionary-Support.
 - `triage/analyzer.py`: Stack-Hashing, Exploitability-Heuristik (!exploitable-aehnlich).
