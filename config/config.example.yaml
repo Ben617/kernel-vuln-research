@@ -1,0 +1,47 @@
+# Beispiel-Konfiguration fuer kvr.
+# Kopieren nach config/config.yaml und anpassen (config.yaml ist in .gitignore).
+
+# --------------------------------------------------------------------------
+# WICHTIG – Autorisierung & Scope
+# Fuzzing/Testing nur gegen Systeme durchfuehren, die DIR gehoeren oder fuer
+# die du ausdrueckliche schriftliche Erlaubnis hast (eigene VM, Testlabor,
+# Bug-Bounty-Programm mit gueltigem Scope). Trage den Scope hier ein, damit
+# er in jedem Report dokumentiert ist.
+# --------------------------------------------------------------------------
+engagement:
+  name: "local-lab"
+  authorization: "eigene VM / Testlabor"   # z.B. Programm-Name + Scope-URL
+  scope_notes: "Nur lokale isolierte VMs."
+
+# Arbeitsverzeichnisse (relativ zum Projektroot oder absolut)
+paths:
+  workdir: "workdir"
+  corpus: "corpus"
+  crashes: "crashes"
+  reports: "reports/out"
+
+logging:
+  level: "INFO"          # DEBUG | INFO | WARNING | ERROR
+  file: "kvr.log"
+
+# Standard-Ziel (ueberschreibbar via CLI)
+target:
+  os: "linux"            # linux | windows
+  # Linux-spezifisch
+  linux:
+    interface: "syscall" # syscall | ioctl | procfs
+    device: null         # z.B. /dev/foo fuer ioctl-Fuzzing
+  # Windows-spezifisch
+  windows:
+    interface: "ioctl"   # ioctl | syscall
+    driver_symlink: null # z.B. \\.\MyDriver
+
+fuzzing:
+  seed: 0                # 0 = zufaellig
+  iterations: 10000      # max. Testfaelle pro Lauf (0 = unbegrenzt)
+  timeout_s: 5           # Timeout pro Testfall
+  max_input_size: 4096
+
+triage:
+  dedup: true            # Crashes anhand von Stack-Hash deduplizieren
+  min_severity: "low"    # low | medium | high | critical

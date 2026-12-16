@@ -1,0 +1,93 @@
+"""Konfiguration laden und validieren.
+
+Die Konfiguration wird aus einer YAML-Datei gelesen und mit pydantic-Modellen
+validiert, sodass Tippfehler/fehlende Felder frueh auffallen.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal, Optional
+
+import yaml
+from pydantic import BaseModel, Field
+
+
+class EngagementConfig(BaseModel):
+    """Dokumentiert, gegen welchen (autorisierten) Scope getestet wird."""
+
+    name: str = "local-lab"
+    authorization: str = "eigene VM / Testlabor"
+    scope_notes: str = ""
+
+
+class PathsConfig(BaseModel):
+    workdir: str = "workdir"
+    corpus: str = "corpus"
+    crashes: str = "crashes"
+    reports: str = "reports/out"
+
+
+class LoggingConfig(BaseModel):
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    file: Optional[str] = "kvr.log"
+
+
+class LinuxTargetConfig(BaseModel):
+    interface: Literal["syscall", "ioctl", "procfs"] = "syscall"
+    device: Optional[str] = None
+
+
+class WindowsTargetConfig(BaseModel):
+    interface: Literal["ioctl", "syscall"] = "ioctl"
+    driver_symlink: Optional[str] = None
+
+
+class TargetConfig(BaseModel):
+    os: Literal["linux", "windows"] = "linux"
+    linux: LinuxTargetConfig = Field(default_factory=LinuxTargetConfig)
+    windows: WindowsTargetConfig = Field(default_factory=WindowsTargetConfig)
+
+
+class FuzzingConfig(BaseModel):
+    seed: int = 0
+    iterations: int = 10_000
+    timeout_s: float = 5.0
+    max_input_size: int = 4096
+
+
+class TriageConfig(BaseModel):
+    dedup: bool = True
+    min_severity: Literal["low", "medium", "high", "critical"] = "low"
+
+
+class Config(BaseModel):
+    """Vollstaendige Projekt-Konfiguration."""
+
+    engagement: EngagementConfig = Field(default_factory=EngagementConfig)
+    paths: PathsConfig = Field(default_factory=PathsConfig)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    target: TargetConfig = Field(default_factory=TargetConfig)
+    fuzzing: FuzzingConfig = Field(default_factory=FuzzingConfig)
+    triage: TriageConfig = Field(default_factory=TriageConfig)
+
+
+DEFAULT_CONFIG_PATHS = (
+    Path("config/config.yaml"),
+    Path("config/config.example.yaml"),
+)
+
+
+def load_config(path: Optional[Path] = None) -> Config:
+    """Konfiguration laden.
+
+    Reihenfolge: explizit uebergebener Pfad → config/config.yaml →
+    config/config.example.yaml → eingebaute Defaults.
+    """
+    candidates = [path] if path else list(DEFAULT_CONFIG_PATHS)
+    for candidate in candidates:
+        if candidate and candidate.is_file():
+            raw = yaml.safe_load(candidate.read_text(encoding="utf-8")) or {}
+            return Config.model_validate(raw)
+    # Keine Datei gefunden -> Defaults.
+    return Config()
