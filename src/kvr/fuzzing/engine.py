@@ -129,7 +129,7 @@ class FuzzEngine:
                     pool.append(payload)
                     self.stats.new_finds += 1
 
-    def _save_crash(self, payload: bytes, result) -> None:  # noqa: ANN001
+    def _save_crash(self, payload: bytes, result) -> None:
         crash_id = uuid.uuid4().hex[:12]
         self.crashes_dir.mkdir(parents=True, exist_ok=True)
         (self.crashes_dir / f"{crash_id}.bin").write_bytes(payload)

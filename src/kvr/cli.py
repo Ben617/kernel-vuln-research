@@ -11,7 +11,6 @@ Befehle:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
 
 import typer
 from rich.console import Console
@@ -21,10 +20,10 @@ from kvr import __version__
 from kvr.config import load_config
 from kvr.core.session import Session
 from kvr.logging_setup import setup_logging
+from kvr.reporting.report import write_report
 from kvr.targets import available_targets
 from kvr.triage import analyzer
 from kvr.triage.crash import Crash
-from kvr.reporting.report import write_report
 
 app = typer.Typer(
     help="kvr – Kernel Vulnerability Research (nur fuer autorisierte Ziele!)",
@@ -34,7 +33,7 @@ app = typer.Typer(
 console = Console()
 
 
-def _load(config_path: Optional[Path]) -> Session:
+def _load(config_path: Path | None) -> Session:
     cfg = load_config(config_path)
     setup_logging(cfg.logging.level, cfg.logging.file)
     return Session(cfg)
@@ -59,12 +58,12 @@ def targets() -> None:
 @app.command()
 def fuzz(
     os_name: str = typer.Option(None, "--os", help="Ziel-OS (linux|windows|stub)."),
-    iterations: Optional[int] = typer.Option(None, help="Max. Testfaelle (0 = unbegrenzt)."),
-    coverage: Optional[bool] = typer.Option(
+    iterations: int | None = typer.Option(None, help="Max. Testfaelle (0 = unbegrenzt)."),
+    coverage: bool | None = typer.Option(
         None, "--coverage/--no-coverage", help="KCOV-Coverage-Feedback (Linux, root)."
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Nur Schleife testen, nichts ausfuehren."),
-    config_path: Optional[Path] = typer.Option(None, "--config", "-c", help="Pfad zur Config."),
+    config_path: Path | None = typer.Option(None, "--config", "-c", help="Pfad zur Config."),
 ) -> None:
     """Fuzzing-Lauf starten (nur gegen autorisierte/isolierte Ziele!)."""
     session = _load(config_path)
@@ -81,7 +80,7 @@ def fuzz(
         stats = engine.run()
     except RuntimeError as exc:
         console.print(f"[red]Abbruch:[/] {exc}")
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from exc
 
     msg = (
         f"[green]Lauf beendet[/]: {stats.executions} Ausfuehrungen, "
@@ -94,8 +93,8 @@ def fuzz(
 
 @app.command()
 def triage(
-    min_severity: Optional[str] = typer.Option(None, help="low|medium|high|critical."),
-    config_path: Optional[Path] = typer.Option(None, "--config", "-c"),
+    min_severity: str | None = typer.Option(None, help="low|medium|high|critical."),
+    config_path: Path | None = typer.Option(None, "--config", "-c"),
 ) -> None:
     """Gespeicherte Crashes analysieren, deduplizieren und einstufen."""
     session = _load(config_path)
@@ -123,7 +122,7 @@ def triage(
 @app.command()
 def report(
     crash: Path = typer.Option(..., "--crash", help="Pfad zur <id>.json des Crashes."),
-    config_path: Optional[Path] = typer.Option(None, "--config", "-c"),
+    config_path: Path | None = typer.Option(None, "--config", "-c"),
 ) -> None:
     """Markdown-Report aus einem Crash erzeugen."""
     session = _load(config_path)

@@ -23,7 +23,7 @@ class Crash:
     dedup_hash: str = ""
 
     @classmethod
-    def from_meta_file(cls, meta_path: Path) -> "Crash":
+    def from_meta_file(cls, meta_path: Path) -> Crash:
         """Crash aus der ``<id>.json``-Metadatei laden."""
         data = json.loads(Path(meta_path).read_text(encoding="utf-8"))
         input_path = meta_path.with_suffix(".bin")

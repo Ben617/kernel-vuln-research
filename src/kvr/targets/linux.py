@@ -27,7 +27,6 @@ import errno
 import logging
 import os
 import sys
-from typing import Optional
 
 from kvr.targets.base import ExecResult, Target
 
@@ -57,7 +56,7 @@ _CRASH_SIGNATURES = (
 )
 
 
-def scan_for_crash(kernel_log: str) -> Optional[str]:
+def scan_for_crash(kernel_log: str) -> str | None:
     """Kernel-Log auf Crash-Signaturen pruefen.
 
     Gibt den Kontext um den ersten Treffer zurueck oder ``None``. Reine
@@ -94,7 +93,7 @@ class _Timeout:
         self._armed = False
         self._old = None
 
-    def __enter__(self) -> "_Timeout":
+    def __enter__(self) -> _Timeout:
         import signal
 
         if self.seconds and hasattr(signal, "setitimer"):
@@ -112,7 +111,7 @@ class _Timeout:
             self._armed = False
 
     @staticmethod
-    def _on_alarm(signum, frame) -> None:  # noqa: ANN001
+    def _on_alarm(signum, frame) -> None:
         raise TimeoutError("Testfall ueberschritt das Timeout")
 
 
@@ -180,13 +179,13 @@ class LinuxTarget(Target):
 
         lc = self.config.target.linux
         self.interface: str = lc.interface
-        self.device: Optional[str] = lc.device
+        self.device: str | None = lc.device
         self.ioctl_requests: list[int] = list(lc.ioctl_requests or [])
         self.allowed_syscalls: list[int] = list(lc.allowed_syscalls or [])
         self.timeout_s: float = float(self.config.fuzzing.timeout_s)
 
         self._fd: int = -1
-        self._libc: Optional[ctypes.CDLL] = None
+        self._libc: ctypes.CDLL | None = None
         self._kcov = None
         self._kmsg = KmsgMonitor()
         if lc.kmsg:

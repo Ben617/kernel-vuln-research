@@ -37,6 +37,14 @@ where = ["src"]
 line-length = 100
 target-version = "py310"
 
+[tool.ruff.lint]
+# Explizit gepinnt, damit die CI bei ruff-Updates stabil bleibt.
+select = ["E4", "E7", "E9", "F", "W", "I", "UP", "B", "C4"]
+
+[tool.ruff.lint.flake8-bugbear]
+# typer.Option/Argument als Parameter-Default ist das uebliche Typer-Idiom.
+extend-immutable-calls = ["typer.Option", "typer.Argument"]
+
 [tool.mypy]
 python_version = "3.10"
 warn_unused_ignores = true

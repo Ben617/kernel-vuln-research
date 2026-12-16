@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import abc
 from dataclasses import dataclass, field
-from typing import Optional  # noqa: F401  (in Subklassen/Typannotationen genutzt)
 
 
 @dataclass
@@ -22,7 +21,7 @@ class ExecResult:
     # Rohdaten fuer die Triage (z.B. dmesg-Ausschnitt, Bugcheck-Code, Register).
     artifacts: dict = field(default_factory=dict)
     # Vom Testfall erfasste Kernel-PCs (KCOV), falls Coverage aktiv ist.
-    coverage: Optional[frozenset] = None
+    coverage: frozenset | None = None
 
 
 class Target(abc.ABC):
@@ -32,14 +31,14 @@ class Target(abc.ABC):
     # True, sobald das Target pro Testfall Coverage liefert (ExecResult.coverage).
     has_coverage: bool = False
 
-    def __init__(self, config) -> None:  # noqa: ANN001 (kvr.config.Config)
+    def __init__(self, config) -> None:
         self.config = config
 
     # -- Lebenszyklus ------------------------------------------------------
-    def setup(self) -> None:
+    def setup(self) -> None:  # noqa: B027 - optionaler Hook, bewusst ohne Pflicht
         """Einmalige Vorbereitung (Geraet oeffnen, Symbole laden, ...)."""
 
-    def teardown(self) -> None:
+    def teardown(self) -> None:  # noqa: B027 - optionaler Hook, bewusst ohne Pflicht
         """Aufraeumen nach dem Lauf."""
 
     # -- Kern-API ----------------------------------------------------------
@@ -65,8 +64,8 @@ class StubTarget(Target):
 
     os_name = "stub"
 
-    def execute(self, payload: bytes) -> ExecResult:  # noqa: D102
+    def execute(self, payload: bytes) -> ExecResult:
         return ExecResult(crashed=False, output=f"stub:{len(payload)}B")
 
-    def describe(self) -> str:  # noqa: D102
+    def describe(self) -> str:
         return "StubTarget (keine echte Kernel-Interaktion)"

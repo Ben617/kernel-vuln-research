@@ -20,7 +20,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
-from typing import Optional, Sequence
+from collections.abc import Sequence
 
 log = logging.getLogger("kvr.kcov")
 
@@ -62,7 +62,7 @@ class KcovTracer:
         self.path = path
         self.fd = -1
         self._mm = None
-        self._cover: Optional[ctypes.Array] = None
+        self._cover: ctypes.Array | None = None
         self.enabled = False
 
     def open(self) -> bool:

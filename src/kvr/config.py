@@ -7,7 +7,7 @@ validiert, sodass Tippfehler/fehlende Felder frueh auffallen.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field
@@ -30,13 +30,13 @@ class PathsConfig(BaseModel):
 
 class LoggingConfig(BaseModel):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    file: Optional[str] = "kvr.log"
+    file: str | None = "kvr.log"
 
 
 class LinuxTargetConfig(BaseModel):
     interface: Literal["syscall", "ioctl", "procfs"] = "syscall"
     # Geraete-/procfs-Pfad fuer interface=ioctl bzw. interface=procfs.
-    device: Optional[str] = None
+    device: str | None = None
     # Optionale Positivliste von ioctl-request-Codes. Leer = Code aus den ersten
     # 4 Payload-Bytes ableiten.
     ioctl_requests: list[int] = Field(default_factory=list)
@@ -50,7 +50,7 @@ class LinuxTargetConfig(BaseModel):
 class WindowsTargetConfig(BaseModel):
     interface: Literal["ioctl", "syscall"] = "ioctl"
     # Geraete-Symlink fuer interface=ioctl, z.B. \\.\MyDriver
-    driver_symlink: Optional[str] = None
+    driver_symlink: str | None = None
     # Optionale Positivliste von IOCTL-Codes. Leer = Code aus den ersten 4
     # Payload-Bytes ableiten, Rest = Eingabepuffer.
     ioctl_codes: list[int] = Field(default_factory=list)
@@ -101,7 +101,7 @@ DEFAULT_CONFIG_PATHS = (
 )
 
 
-def load_config(path: Optional[Path] = None) -> Config:
+def load_config(path: Path | None = None) -> Config:
     """Konfiguration laden.
 
     Reihenfolge: explizit uebergebener Pfad → config/config.yaml →

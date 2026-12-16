@@ -1,5 +1,7 @@
 # kvr – Kernel Vulnerability Research
 
+[![CI](https://github.com/Ben617/kernel-vuln-research/actions/workflows/ci.yml/badge.svg)](https://github.com/Ben617/kernel-vuln-research/actions/workflows/ci.yml)
+
 Modulares Python-Grundgeruest fuer die **autorisierte** Suche nach Schwachstellen
 in Linux- und Windows-Kerneln (Bug-Bounty / Responsible Disclosure / Research im
 eigenen Labor).

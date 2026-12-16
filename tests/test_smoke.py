@@ -70,7 +70,7 @@ def test_severity_classification():
 
 
 def test_dedup_hash_ignores_addresses():
-    base = dict(id="x", os="linux", target="t", input_size=1)
+    base = {"id": "x", "os": "linux", "target": "t", "input_size": 1}
     a = analyzer.analyze(Crash(output="oops at 0x1111", **base))
     b = analyzer.analyze(Crash(output="oops at 0x2222", **base))
     assert a.dedup_hash == b.dedup_hash

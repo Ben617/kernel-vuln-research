@@ -18,7 +18,7 @@ def available_targets() -> list[str]:
     return sorted(_REGISTRY)
 
 
-def create_target(os_name: str, config) -> Target:  # noqa: ANN001
+def create_target(os_name: str, config) -> Target:
     """Target anhand des OS-Namens erzeugen."""
     key = os_name.lower()
     if key not in _REGISTRY:
@@ -29,9 +29,9 @@ def create_target(os_name: str, config) -> Target:  # noqa: ANN001
 
 
 __all__ = [
-    "Target",
-    "StubTarget",
     "LinuxTarget",
+    "StubTarget",
+    "Target",
     "WindowsTarget",
     "available_targets",
     "create_target",

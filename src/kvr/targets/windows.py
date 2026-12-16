@@ -33,8 +33,8 @@ import ctypes
 import logging
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
 from kvr.targets.base import ExecResult, Target
 from kvr.targets.linux import decode_syscall_args  # reine Funktion, plattformneutral
@@ -138,17 +138,17 @@ class WindowsTarget(Target):
 
         wc = self.config.target.windows
         self.interface: str = wc.interface
-        self.symlink: Optional[str] = wc.driver_symlink
+        self.symlink: str | None = wc.driver_symlink
         self.ioctl_codes: list[int] = list(wc.ioctl_codes or [])
         self.out_size: int = int(wc.out_size)
         self.allowed_syscalls: list[str] = list(wc.allowed_syscalls or [])
         self.timeout_s: float = float(self.config.fuzzing.timeout_s)
 
-        self._handle: Optional[int] = None
+        self._handle: int | None = None
         self._k32 = None
         self._ntdll = None
 
-        self._watcher: Optional[MinidumpWatcher] = None
+        self._watcher: MinidumpWatcher | None = None
         if wc.watch_minidumps:
             self._watcher = MinidumpWatcher(wc.minidump_dir)
             self._watcher.snapshot()

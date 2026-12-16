@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Optional
 
 from rich.logging import RichHandler
 
 _CONFIGURED = False
 
 
-def setup_logging(level: str = "INFO", logfile: Optional[str] = None) -> logging.Logger:
+def setup_logging(level: str = "INFO", logfile: str | None = None) -> logging.Logger:
     """Root-Logger einmalig konfigurieren und `kvr`-Logger zurueckgeben."""
     global _CONFIGURED
 
