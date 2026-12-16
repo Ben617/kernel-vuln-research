@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from kvr.targets.base import StubTarget, Target
+from kvr.targets.demo import DemoVulnTarget
 from kvr.targets.linux import LinuxTarget
 from kvr.targets.windows import WindowsTarget
 
@@ -10,6 +11,7 @@ _REGISTRY: dict[str, type[Target]] = {
     "linux": LinuxTarget,
     "windows": WindowsTarget,
     "stub": StubTarget,
+    "demo": DemoVulnTarget,
 }
 
 
@@ -29,6 +31,7 @@ def create_target(os_name: str, config) -> Target:
 
 
 __all__ = [
+    "DemoVulnTarget",
     "LinuxTarget",
     "StubTarget",
     "Target",

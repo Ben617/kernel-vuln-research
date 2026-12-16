@@ -51,6 +51,7 @@ fuzzing:
   max_input_size: 4096
   coverage: false        # coverage-gefuehrtes Fuzzing ueber KCOV (Linux, root)
   kcov_size: 65536       # Anzahl PC-Eintraege im KCOV-Puffer
+  dict_path: null        # optionale Dictionary-Datei (ein Token je Zeile)
 
 triage:
   dedup: true            # Crashes anhand von Stack-Hash deduplizieren

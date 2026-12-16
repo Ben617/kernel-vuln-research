@@ -29,15 +29,19 @@ src/kvr/
 │   └── session.py    # Research-Session: verdrahtet Config + Target + Engine
 ├── targets/          # Abstraktion des Fuzzing-Ziels
 │   ├── base.py       #   abstrakte Basisklasse (Target)
-│   ├── linux.py      #   Linux: syscall / ioctl / procfs  (Stub)
-│   └── windows.py    #   Windows: ioctl / syscall          (Stub)
+│   ├── linux.py      #   Linux: syscall / ioctl / procfs (+ KCOV)
+│   ├── windows.py    #   Windows: ioctl / syscall
+│   ├── demo.py       #   simulierter verwundbarer Treiber (Demo/E2E)
+│   └── _kcov.py      #   KCOV-Anbindung (Coverage)
 ├── fuzzing/
-│   ├── engine.py     # Fuzzing-Schleife (generieren → ausfuehren → beobachten)
-│   ├── mutator.py    # Eingabe-Mutation (Stub)
-│   └── corpus.py     # Korpus-/Seed-Verwaltung
+│   ├── engine.py     # Fuzzing-Schleife (Feedback, Crash-Dedup)
+│   ├── mutator.py    # struktur-bewusste Mutation
+│   ├── dictionary.py # Magic-Values / Token-Dictionary
+│   ├── scheduler.py  # Korpus-Priorisierung + Minimierung
+│   └── corpus.py     # Korpus-/Seed-Verwaltung (+ Coverage-Sidecars)
 ├── triage/
 │   ├── crash.py      # Crash-Datenmodell
-│   └── analyzer.py   # Dedup + Severity-Einstufung (Stub)
+│   └── analyzer.py   # Dedup + Severity-Einstufung
 └── reporting/
     └── report.py     # Markdown-Report fuer die Einreichung
 ```
@@ -60,6 +64,9 @@ copy config\config.example.yaml config\config.yaml
 # Verfuegbare Ziele auflisten
 kvr targets
 
+# Demo: simulierter verwundbarer Treiber – findet den eingebauten Bug ohne VM
+kvr fuzz --os demo --iterations 20000
+
 # Trockenlauf der Fuzzing-Schleife (Stub-Target, keine echten Syscalls)
 kvr fuzz --os linux --iterations 100 --dry-run
 
@@ -68,7 +75,13 @@ kvr triage
 
 # Report aus einem Crash erzeugen
 kvr report --crash crashes\<id>.json
+
+# Korpus nach laengeren Laeufen minimieren
+kvr minimize
 ```
+
+Fuer echtes Fuzzing gegen einen Treiber in einer VM: siehe
+[docs/VM-SETUP.md](docs/VM-SETUP.md).
 
 ## Entwicklung
 
@@ -135,11 +148,22 @@ kvr fuzz --os windows --iterations 100000
 > Hinweis: fuer Windows gibt es (noch) kein KCOV-Pendant; coverage-gefuehrtes
 > Fuzzing waere ueber WinAFL (DynamoRIO) oder kAFL (Intel PT) moeglich.
 
+## Struktur-bewusste Mutation, Korpus & Demo
+
+- **Mutation** (`fuzzing/mutator.py`): neben Byte-Mutationen auch interessante
+  Ganzzahlen an ausgerichteten Offsets und das Einstreuen von
+  **Dictionary**-Tokens (`fuzzing/dictionary.py`). Targets liefern Tokens
+  (z.B. bekannte IOCTL-Codes); zusaetzlich `fuzzing.dict_path` fuer eine Datei.
+- **Korpus** (`fuzzing/scheduler.py`): Eingaben, die *seltene* Coverage abdecken,
+  werden bevorzugt mutiert; `kvr minimize` reduziert den Korpus ueber Set-Cover
+  auf eine coverage-aequivalente Teilmenge (nutzt `.cov`-Sidecars).
+- **Demo** (`targets/demo.py`): ein in Python simulierter verwundbarer Treiber
+  mit eingebautem Bug. `kvr fuzz --os demo` findet ihn coverage-gefuehrt – so
+  ist die gesamte Kette (Mutation → Crash → Triage → Report) ohne VM
+  nachweisbar (siehe E2E-Test `tests/test_e2e_demo.py`).
+
 ## Roadmap / naechste Schritte
 
 - Windows-Coverage via WinAFL/kAFL anbinden.
-- Korpus-Minimierung und Priorisierung nach Coverage-Seltenheit.
-- CI (GitHub Actions: `pytest` + `ruff`).
-- `fuzzing/mutator.py`: struktur-bewusste Mutation, Grammatik/Dictionary-Support.
 - `triage/analyzer.py`: Stack-Hashing, Exploitability-Heuristik (!exploitable-aehnlich).
 - Optional: Anbindung bestehender Fuzzer (syzkaller, kAFL) statt Eigenimplementierung.
