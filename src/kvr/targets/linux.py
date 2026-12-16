@@ -187,9 +187,20 @@ class LinuxTarget(Target):
 
         self._fd: int = -1
         self._libc: Optional[ctypes.CDLL] = None
+        self._kcov = None
         self._kmsg = KmsgMonitor()
         if lc.kmsg:
             self._kmsg.open()
+
+        if self.config.fuzzing.coverage:
+            from kvr.targets._kcov import KcovTracer
+
+            tracer = KcovTracer(cover_size=self.config.fuzzing.kcov_size)
+            if tracer.open():
+                tracer.enable()  # Tracing fuer DIESEN (Ausfuehr-)Thread
+                self._kcov = tracer
+                self.has_coverage = True
+                log.info("KCOV aktiv (cover_size=%d)", self.config.fuzzing.kcov_size)
 
         if self.interface in ("ioctl", "procfs"):
             if not self.device:
@@ -227,10 +238,14 @@ class LinuxTarget(Target):
             except OSError:
                 pass
             self._fd = -1
+        if self._kcov is not None:
+            self._kcov.close()
         self._kmsg.close()
 
     def execute(self, payload: bytes) -> ExecResult:
         self._kmsg.drain()  # alte/fremde Meldungen vor dem Testfall verwerfen
+        if self._kcov is not None:
+            self._kcov.reset()
         timed_out = False
         output = ""
         try:
@@ -249,6 +264,7 @@ class LinuxTarget(Target):
             name = errno.errorcode.get(exc.errno or 0, "?")
             output = f"errno={exc.errno} ({name})"
 
+        coverage = self._kcov.collect() if self._kcov is not None else None
         kernel_log = self._kmsg.drain()
         hit = scan_for_crash(kernel_log) if kernel_log else None
         if hit:
@@ -256,9 +272,10 @@ class LinuxTarget(Target):
                 crashed=True,
                 timed_out=timed_out,
                 output=hit,
+                coverage=coverage,
                 artifacts={"kmsg": kernel_log[-2000:], "last_call": output},
             )
-        return ExecResult(crashed=False, timed_out=timed_out, output=output)
+        return ExecResult(crashed=False, timed_out=timed_out, output=output, coverage=coverage)
 
     def describe(self) -> str:
         iface = getattr(self, "interface", self.config.target.linux.interface)

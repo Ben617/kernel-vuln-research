@@ -29,6 +29,8 @@ class FuzzStats:
     executions: int = 0
     crashes: int = 0
     timeouts: int = 0
+    new_finds: int = 0   # Eingaben, die neue Coverage brachten
+    coverage: int = 0    # Gesamtzahl eindeutiger Kernel-PCs (KCOV)
     started_at: float = 0.0
 
     @property
@@ -56,6 +58,7 @@ class FuzzEngine:
         self.mutator = Mutator(seed=config.seed, max_size=config.max_input_size)
         self.corpus = Corpus(corpus_dir)
         self.stats = FuzzStats()
+        self._seen_pcs: set[int] = set()  # bisher beobachtete Kernel-PCs
 
     def run(self) -> FuzzStats:
         """Fuzzing-Schleife starten. Liefert die Laufstatistik."""
@@ -71,12 +74,17 @@ class FuzzEngine:
             )
             self._loop()
         finally:
+            self.stats.coverage = len(self._seen_pcs)
             self.target.teardown()
         log.info(
-            "Fertig: %d Ausfuehrungen, %d Crashes, %d Timeouts (%.0f exec/s)",
+            "Fertig: %d Ausfuehrungen, %d Crashes, %d Timeouts, "
+            "Coverage=%d PCs (%d Funde), Korpus=%d (%.0f exec/s)",
             self.stats.executions,
             self.stats.crashes,
             self.stats.timeouts,
+            self.stats.coverage,
+            self.stats.new_finds,
+            len(self.corpus),
             self.stats.exec_per_sec,
         )
         return self.stats
@@ -111,6 +119,15 @@ class FuzzEngine:
                 self.stats.crashes += 1
                 self._save_crash(payload, result)
                 pool.append(payload)  # crashende Eingabe weiter mutieren
+
+            # Coverage-Feedback: neue Kernel-PCs -> Eingabe ist "interessant".
+            if result.coverage:
+                new = result.coverage - self._seen_pcs
+                if new:
+                    self._seen_pcs |= new
+                    self.corpus.add(payload)
+                    pool.append(payload)
+                    self.stats.new_finds += 1
 
     def _save_crash(self, payload: bytes, result) -> None:  # noqa: ANN001
         crash_id = uuid.uuid4().hex[:12]

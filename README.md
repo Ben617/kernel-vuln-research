@@ -94,10 +94,26 @@ plus SIGALRM-Timeout pro Testfall. Beispiel (in der VM):
 sudo kvr fuzz --os linux --iterations 100000
 ```
 
+## Coverage-gefuehrtes Fuzzing (KCOV)
+
+Ist `fuzzing.coverage` aktiv, misst das Linux-Target die vom Testfall
+durchlaufenen Kernel-Program-Counter ueber `/sys/kernel/debug/kcov`
+(`targets/_kcov.py`). Eingaben, die **neue** Coverage ausloesen, nimmt die Engine
+in den Korpus auf und mutiert sie weiter – ein AFL-aehnlicher Feedback-Loop
+statt blindem Zufall.
+
+Voraussetzungen: Kernel mit `CONFIG_KCOV=y`, gemountetes `debugfs`, root. Fehlt
+KCOV, laeuft das Fuzzing ohne Coverage weiter (Warnung im Log).
+
+```bash
+sudo kvr fuzz --os linux --coverage --iterations 1000000
+# -> "... Coverage=1234 PCs (56 Funde) ..."
+```
+
 ## Roadmap / naechste Schritte
 
-- Coverage-gefuehrtes Fuzzing ueber KCOV (`/sys/kernel/debug/kcov`).
 - `targets/windows.py`: `DeviceIoControl` via `ctypes`/`pywin32`, optional WinAFL/kAFL-Anbindung.
+- Korpus-Minimierung und Priorisierung nach Coverage-Seltenheit.
 - `fuzzing/mutator.py`: struktur-bewusste Mutation, Grammatik/Dictionary-Support.
 - `triage/analyzer.py`: Stack-Hashing, Exploitability-Heuristik (!exploitable-aehnlich).
 - Optional: Anbindung bestehender Fuzzer (syzkaller, kAFL) statt Eigenimplementierung.

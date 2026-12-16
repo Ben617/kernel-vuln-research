@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import abc
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import Optional  # noqa: F401  (in Subklassen/Typannotationen genutzt)
 
 
 @dataclass
@@ -21,12 +21,16 @@ class ExecResult:
     output: str = ""
     # Rohdaten fuer die Triage (z.B. dmesg-Ausschnitt, Bugcheck-Code, Register).
     artifacts: dict = field(default_factory=dict)
+    # Vom Testfall erfasste Kernel-PCs (KCOV), falls Coverage aktiv ist.
+    coverage: Optional[frozenset] = None
 
 
 class Target(abc.ABC):
     """Basisklasse fuer alle Fuzzing-Ziele."""
 
     os_name: str = "generic"
+    # True, sobald das Target pro Testfall Coverage liefert (ExecResult.coverage).
+    has_coverage: bool = False
 
     def __init__(self, config) -> None:  # noqa: ANN001 (kvr.config.Config)
         self.config = config

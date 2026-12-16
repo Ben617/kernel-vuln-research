@@ -44,6 +44,8 @@ fuzzing:
   iterations: 10000      # max. Testfaelle pro Lauf (0 = unbegrenzt)
   timeout_s: 5           # Timeout pro Testfall
   max_input_size: 4096
+  coverage: false        # coverage-gefuehrtes Fuzzing ueber KCOV (Linux, root)
+  kcov_size: 65536       # Anzahl PC-Eintraege im KCOV-Puffer
 
 triage:
   dedup: true            # Crashes anhand von Stack-Hash deduplizieren

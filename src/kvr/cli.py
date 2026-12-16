@@ -60,6 +60,9 @@ def targets() -> None:
 def fuzz(
     os_name: str = typer.Option(None, "--os", help="Ziel-OS (linux|windows|stub)."),
     iterations: Optional[int] = typer.Option(None, help="Max. Testfaelle (0 = unbegrenzt)."),
+    coverage: Optional[bool] = typer.Option(
+        None, "--coverage/--no-coverage", help="KCOV-Coverage-Feedback (Linux, root)."
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Nur Schleife testen, nichts ausfuehren."),
     config_path: Optional[Path] = typer.Option(None, "--config", "-c", help="Pfad zur Config."),
 ) -> None:
@@ -67,6 +70,8 @@ def fuzz(
     session = _load(config_path)
     if iterations is not None:
         session.config.fuzzing.iterations = iterations
+    if coverage is not None:
+        session.config.fuzzing.coverage = coverage
 
     console.print(f"[bold]Engagement:[/] {session.config.engagement.name} "
                   f"({session.config.engagement.authorization})")
@@ -78,10 +83,13 @@ def fuzz(
         console.print(f"[red]Abbruch:[/] {exc}")
         raise typer.Exit(code=1)
 
-    console.print(
+    msg = (
         f"[green]Lauf beendet[/]: {stats.executions} Ausfuehrungen, "
         f"[red]{stats.crashes} Crashes[/], {stats.timeouts} Timeouts."
     )
+    if stats.coverage:
+        msg += f" Coverage: {stats.coverage} PCs, {stats.new_finds} Funde."
+    console.print(msg)
 
 
 @app.command()

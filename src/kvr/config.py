@@ -63,6 +63,10 @@ class FuzzingConfig(BaseModel):
     iterations: int = 10_000
     timeout_s: float = 5.0
     max_input_size: int = 4096
+    # Coverage-gefuehrtes Fuzzing ueber KCOV (nur Linux, root). Eingaben mit
+    # neuer Kernel-Coverage werden in den Korpus aufgenommen.
+    coverage: bool = False
+    kcov_size: int = 64 << 10  # Anzahl PC-Eintraege im KCOV-Puffer
 
 
 class TriageConfig(BaseModel):
