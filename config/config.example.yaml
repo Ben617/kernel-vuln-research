@@ -36,8 +36,13 @@ target:
     kmsg: true               # Crash-Erkennung ueber /dev/kmsg (meist root noetig)
   # Windows-spezifisch
   windows:
-    interface: "ioctl"   # ioctl | syscall
-    driver_symlink: null # z.B. \\.\MyDriver
+    interface: "ioctl"           # ioctl | syscall
+    driver_symlink: null         # z.B. "\\\\.\\MyDriver" fuer ioctl
+    ioctl_codes: []              # optionale Positivliste; leer = aus Payload
+    out_size: 4096               # Groesse des Ausgabepuffers
+    allowed_syscalls: []         # PFLICHT fuer syscall, z.B. ["NtQuerySystemInformation"]
+    minidump_dir: "C:/Windows/Minidump"
+    watch_minidumps: true        # Bugcheck-Erkennung ueber neue *.dmp
 
 fuzzing:
   seed: 0                # 0 = zufaellig

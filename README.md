@@ -110,10 +110,34 @@ sudo kvr fuzz --os linux --coverage --iterations 1000000
 # -> "... Coverage=1234 PCs (56 Funde) ..."
 ```
 
+## Windows-Target
+
+`targets/windows.py` ist real implementiert (Ausfuehrung nur unter Windows, am
+besten in einer isolierten VM mit Kernel-Debugger):
+
+- **ioctl** – `DeviceIoControl` gegen `target.windows.driver_symlink`
+  (`\\.\MyDriver`); Code aus `ioctl_codes` oder den ersten 4 Payload-Bytes.
+- **syscall** – `Nt*`-Funktionen aus `ntdll`, nur aus `allowed_syscalls`
+  (Pflicht-Positivliste), mit gefuzzten Argumenten.
+
+Anomalie-Erkennung: Hang pro Testfall ueber Thread-Timeout (Driver-Deadlock/DoS)
+und Bugcheck ueber neue Minidumps in `C:\Windows\Minidump`. Fuer zuverlaessige
+Live-Erkennung in einer VM mit angehaengtem WinDbg/KD fuzzen.
+
+```powershell
+# config/config.yaml: interface=ioctl, driver_symlink="\\.\MyDriver"
+# als Administrator in der VM:
+kvr fuzz --os windows --iterations 100000
+```
+
+> Hinweis: fuer Windows gibt es (noch) kein KCOV-Pendant; coverage-gefuehrtes
+> Fuzzing waere ueber WinAFL (DynamoRIO) oder kAFL (Intel PT) moeglich.
+
 ## Roadmap / naechste Schritte
 
-- `targets/windows.py`: `DeviceIoControl` via `ctypes`/`pywin32`, optional WinAFL/kAFL-Anbindung.
+- Windows-Coverage via WinAFL/kAFL anbinden.
 - Korpus-Minimierung und Priorisierung nach Coverage-Seltenheit.
+- CI (GitHub Actions: `pytest` + `ruff`).
 - `fuzzing/mutator.py`: struktur-bewusste Mutation, Grammatik/Dictionary-Support.
 - `triage/analyzer.py`: Stack-Hashing, Exploitability-Heuristik (!exploitable-aehnlich).
 - Optional: Anbindung bestehender Fuzzer (syzkaller, kAFL) statt Eigenimplementierung.

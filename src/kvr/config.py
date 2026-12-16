@@ -49,7 +49,17 @@ class LinuxTargetConfig(BaseModel):
 
 class WindowsTargetConfig(BaseModel):
     interface: Literal["ioctl", "syscall"] = "ioctl"
+    # Geraete-Symlink fuer interface=ioctl, z.B. \\.\MyDriver
     driver_symlink: Optional[str] = None
+    # Optionale Positivliste von IOCTL-Codes. Leer = Code aus den ersten 4
+    # Payload-Bytes ableiten, Rest = Eingabepuffer.
+    ioctl_codes: list[int] = Field(default_factory=list)
+    out_size: int = 4096  # Groesse des DeviceIoControl-Ausgabepuffers
+    # PFLICHT fuer interface=syscall: erlaubte ntdll-Nt*-Funktionsnamen.
+    allowed_syscalls: list[str] = Field(default_factory=list)
+    # Crash-Erkennung ueber neue Minidumps (Bugcheck).
+    minidump_dir: str = "C:/Windows/Minidump"
+    watch_minidumps: bool = True
 
 
 class TargetConfig(BaseModel):
