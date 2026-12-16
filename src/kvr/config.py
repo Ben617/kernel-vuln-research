@@ -77,6 +77,8 @@ class FuzzingConfig(BaseModel):
     # neuer Kernel-Coverage werden in den Korpus aufgenommen.
     coverage: bool = False
     kcov_size: int = 64 << 10  # Anzahl PC-Eintraege im KCOV-Puffer
+    # Optionale Dictionary-Datei (ein Token je Zeile) fuer struktur-bewusste Mutation.
+    dict_path: str | None = None
 
 
 class TriageConfig(BaseModel):

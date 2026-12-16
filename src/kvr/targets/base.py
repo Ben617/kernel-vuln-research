@@ -54,6 +54,10 @@ class Target(abc.ABC):
         """Optionale Start-Eingaben fuer den Korpus."""
         return []
 
+    def dictionary_tokens(self) -> list[bytes]:
+        """Optionale Dictionary-Tokens (Magic Values, bekannte Codes)."""
+        return []
+
 
 class StubTarget(Target):
     """Sicheres Platzhalter-Ziel ohne echte Kernel-Interaktion.

@@ -285,6 +285,10 @@ class LinuxTarget(Target):
         # Ein paar strukturierte Start-Eingaben fuer den Korpus.
         return [b"\x00" * 8, b"\xff" * 16, bytes(range(32)), b""]
 
+    def dictionary_tokens(self) -> list[bytes]:
+        # Konfigurierte ioctl-request-Codes als 4-Byte-LE-Tokens.
+        return [c.to_bytes(4, "little") for c in self.config.target.linux.ioctl_requests]
+
     # -- Interface-Implementierungen --------------------------------------
     def _do_ioctl(self, payload: bytes) -> str:
         import fcntl  # Linux-only, daher lazy

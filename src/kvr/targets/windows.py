@@ -256,6 +256,10 @@ class WindowsTarget(Target):
     def seed_inputs(self) -> list[bytes]:
         return [b"\x00" * 8, b"\xff" * 16, bytes(range(32)), b""]
 
+    def dictionary_tokens(self) -> list[bytes]:
+        # Konfigurierte IOCTL-Codes als 4-Byte-LE-Tokens.
+        return [c.to_bytes(4, "little") for c in self.config.target.windows.ioctl_codes]
+
     # -- Interface-Implementierungen --------------------------------------
     def _do_ioctl(self, payload: bytes) -> str:
         code, data = derive_ioctl(payload, self.ioctl_codes)
