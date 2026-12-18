@@ -84,6 +84,10 @@ class GuestConfig:
     # wiederholte Laeufe das Basis-Image nicht veraendern (cloud-init laeuft
     # dann jedes Mal frisch). None = Basis-Image direkt anhaengen (alt).
     work_disk: str | None = None
+    # Host-Pfad, in den die serielle Konsole des Gasts geschrieben wird. Dient
+    # dazu, Kernel-Crashes (KASAN/Oops/Panic) auch dann zu bergen, wenn der Bug
+    # die VM toetet, bevor kvr im Gast den Crash speichern konnte. None = aus.
+    serial_log: str | None = None
 
 
 @dataclass

@@ -7,12 +7,14 @@ geprueft, die Ausfuehrung ueber einen RecordingRunner abgefangen.
 from __future__ import annotations
 
 import base64
+import json
 
 from virtualisation import cloudinit, ssh
 from virtualisation.backends import backend_names, get_backend, kvm, virtualbox, vmware, vsphere
 from virtualisation.base import GuestConfig, RecordingRunner, ToolPipeline
 from virtualisation.detect import detect_all, pick_backend
 from virtualisation.main import (
+    _harvest_serial_crashes,
     _kernel_version_from_debs,
     main,
     orchestrate,
@@ -508,6 +510,91 @@ def test_orchestrate_sets_grub_default_to_own_kernel(tmp_path):
     assert "update-grub" in grub[0] and "6.6.0" in grub[0]
     # ... und zwar im selben Kommando wie die Installation, vor dem Reboot.
     assert "dpkg -i" in grub[0]
+
+
+# -- Serielle Konsole / Crash-Bergung --------------------------------------
+def test_serial_argv_builder():
+    g = GuestConfig(image="d.vmdk", name="t", serial_log="/x/serial.log")
+    argv = virtualbox.serial_argv(g)
+    assert argv[:3] == ["VBoxManage", "modifyvm", "t"]
+    assert "--uart1" in argv and "--uartmode1" in argv
+    assert argv[-2:] == ["file", "/x/serial.log"]
+
+
+def test_provision_adds_serial_only_when_configured():
+    # mit serial_log -> uartmode-file-Aufruf in der Provisionierung
+    runner = RecordingRunner()
+    g = GuestConfig(image="base.vmdk", name="t", serial_log="/x/serial.log")
+    virtualbox.VirtualBoxBackend(runner=runner).provision(g)
+    assert any("--uartmode1" in c and "file" in c for c in runner.calls)
+    # ohne serial_log -> kein uart-Aufruf
+    runner2 = RecordingRunner()
+    virtualbox.VirtualBoxBackend(runner=runner2).provision(GuestConfig(image="b", name="t"))
+    assert not any("--uartmode1" in c for c in runner2.calls)
+
+
+def test_harvest_serial_crash_writes_record(tmp_path):
+    serial = tmp_path / "serial.log"
+    serial.write_text(
+        "[  1.23] booting\n"
+        "[  5.00] KASAN: slab-out-of-bounds in hevd_ioctl+0x1a/0x80\n"
+        "[  5.01] Write of size 512 at addr ffff888012345678\n",
+        encoding="utf-8",
+    )
+    g = GuestConfig(image="d", name="t", serial_log=str(serial))
+    n = _harvest_serial_crashes(g, ToolPipeline(os_name="linux"), str(tmp_path))
+    assert n == 1
+    metas = list((tmp_path / "crashes").glob("*.json"))
+    assert len(metas) == 1
+    data = json.loads(metas[0].read_text(encoding="utf-8"))
+    assert data["os"] == "linux"
+    assert "KASAN" in data["output"]
+    # Report unter artifacts.kmsg -> vom triage-Classifier auswertbar.
+    assert "KASAN" in data["artifacts"]["kmsg"]
+    assert data["artifacts"]["source"] == "serial-console"
+
+
+def test_harvest_serial_multiple_crashes(tmp_path):
+    # Zwei verschiedene Bugklassen, weit genug auseinander (> Default-Fenster),
+    # damit sie als getrennte Reports erfasst werden.
+    filler = "".join(f"[ {i}] idle\n" for i in range(70))
+    serial = tmp_path / "serial.log"
+    serial.write_text(
+        "[ 5.0] KASAN: stack-out-of-bounds in hevd+0x1\n"
+        "[ 5.1] Call Trace: hevd_ioctl\n"
+        + filler
+        + "[ 99.0] general protection fault in other+0x2\n",
+        encoding="utf-8",
+    )
+    g = GuestConfig(image="d", name="t", serial_log=str(serial))
+    n = _harvest_serial_crashes(g, ToolPipeline(os_name="linux"), str(tmp_path))
+    assert n == 2
+    assert len(list((tmp_path / "crashes").glob("*.json"))) == 2
+
+
+def test_harvest_serial_clean_log_no_crash(tmp_path):
+    serial = tmp_path / "serial.log"
+    serial.write_text("[ 1.0] booting\n[ 2.0] systemd started\nlogin:\n", encoding="utf-8")
+    g = GuestConfig(image="d", name="t", serial_log=str(serial))
+    assert _harvest_serial_crashes(g, ToolPipeline(os_name="linux"), str(tmp_path)) == 0
+    assert not (tmp_path / "crashes").exists()
+
+
+def test_harvest_no_serial_log_is_noop(tmp_path):
+    g = GuestConfig(image="d", name="t")  # serial_log None
+    assert _harvest_serial_crashes(g, ToolPipeline(os_name="linux"), str(tmp_path)) == 0
+
+
+def test_orchestrate_enables_serial_for_linux(tmp_path):
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    guest = GuestConfig(image="disk.vdi", name="t", ssh_port=2222)
+    orchestrate(
+        backend, guest, ToolPipeline(os_name="linux"), runner,
+        project_root=".", results_dir=str(tmp_path / "out"), ssh_sleep=lambda _: None,
+    )
+    assert guest.serial_log == str(tmp_path / "out" / "serial.log")
+    assert any("--uartmode1" in c and "file" in c for c in runner.calls)
 
 
 # -- Restore-Schleife ------------------------------------------------------

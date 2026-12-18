@@ -62,6 +62,16 @@ def closemedium_argv(path: str) -> list[str]:
     return ["VBoxManage", "closemedium", "disk", path, "--delete"]
 
 
+def serial_argv(guest: GuestConfig) -> list[str]:
+    """Serielle Konsole (COM1/ttyS0) in eine Host-Datei schreiben.
+
+    So bleibt der KASAN-/Oops-Report erhalten, selbst wenn der Kernel-Bug die
+    VM toetet, bevor der Gast etwas speichern kann (vgl. syzkaller).
+    """
+    return ["VBoxManage", "modifyvm", guest.name,
+            "--uart1", "0x3F8", "4", "--uartmode1", "file", guest.serial_log or ""]
+
+
 def ide_ctl_argv(guest: GuestConfig) -> list[str]:
     return ["VBoxManage", "storagectl", guest.name, "--name", _DVD_CTL, "--add", "ide"]
 
@@ -108,12 +118,16 @@ class VirtualBoxBackend(Backend):
     name = "virtualbox"
 
     def provision(self, guest: GuestConfig) -> list[CmdResult]:
-        results = self._run_all([
+        argvs = [
             create_argv(guest),
             modify_argv(guest),
             portforward_argv(guest),
             storagectl_argv(guest),
-        ])
+        ]
+        # Serielle Konsole in eine Host-Datei, falls gewuenscht (Crash-Bergung).
+        if guest.serial_log:
+            argvs.append(serial_argv(guest))
+        results = self._run_all(argvs)
         if results and not results[-1].ok:
             return results
         # Root-Platte: entweder eine Pro-Lauf-Arbeitskopie (Basis bleibt

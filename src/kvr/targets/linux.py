@@ -29,6 +29,7 @@ import ctypes
 import errno
 import logging
 import os
+import re
 import struct
 import sys
 from typing import Any
@@ -74,6 +75,42 @@ def scan_for_crash(kernel_log: str) -> str | None:
             start = max(0, idx - 40)
             return kernel_log[start : start + 400].strip()
     return None
+
+
+def _normalize_report(text: str) -> str:
+    """Report fuer Dedup normalisieren: Adressen/Zahlen vereinheitlichen."""
+    norm = re.sub(r"0x[0-9a-f]+", "0xADDR", text.lower())
+    # Nackte Adressen/Hashes (z.B. ffff8880...): lange Hex-Folgen einebnen.
+    norm = re.sub(r"[0-9a-f]{6,}", "HEX", norm)
+    return re.sub(r"\d+", "N", norm)
+
+
+def extract_crash_reports(kernel_log: str, *, max_reports: int = 10,
+                          max_lines: int = 60) -> list[str]:
+    """Alle (deduplizierten) Crash-Report-Bloecke aus einem Kernel-Log ziehen.
+
+    Anders als :func:`scan_for_crash` (erster Treffer, kurzer Ausschnitt) findet
+    diese Funktion MEHRERE Reports und liefert je einen mehrzeiligen Block ab der
+    Signaturzeile (inkl. Call-Trace, bis ``max_lines`` Zeilen). Wiederholte
+    identische Reports (z.B. pro Restore-Runde) werden ueber eine normalisierte
+    Fassung (Adressen/Zahlen entfernt) zusammengefasst. Reine Textfunktion fuer
+    die Auswertung eines seriellen Konsolen-Logs auf dem Host.
+    """
+    lines = kernel_log.splitlines()
+    reports: list[str] = []
+    seen: set[str] = set()
+    i = 0
+    while i < len(lines) and len(reports) < max_reports:
+        if any(sig in lines[i].lower() for sig in _CRASH_SIGNATURES):
+            block = "\n".join(lines[i : i + max_lines]).strip()
+            key = _normalize_report(block)[:600]
+            if key not in seen:
+                seen.add(key)
+                reports.append(block)
+            i += max_lines  # ueber den erfassten Block hinweg weiter
+        else:
+            i += 1
+    return reports
 
 
 def decode_syscall_args(data: bytes) -> list[int]:

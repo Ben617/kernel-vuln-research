@@ -19,6 +19,7 @@ from kvr.targets import create_target
 from kvr.targets.linux import (
     LinuxTarget,
     decode_syscall_args,
+    extract_crash_reports,
     pack_ioctl_struct,
     scan_for_crash,
 )
@@ -44,6 +45,49 @@ def test_scan_detects_panic():
 def test_scan_no_false_positive():
     assert scan_for_crash("[ok] usb 1-1: new high-speed device") is None
     assert scan_for_crash("") is None
+
+
+def test_extract_crash_reports_multiline_block():
+    log = (
+        "[ 1.0] boot ok\n"
+        "[ 5.0] BUG: KASAN: stack-out-of-bounds in hevd_ioctl+0x1a/0x80\n"
+        "[ 5.1] Write of size 520 at addr ffff888000001234\n"
+        "[ 5.2] Call Trace:\n"
+        "[ 5.3]  hevd_ioctl+0x1a/0x80\n"
+        "[ 5.4]  __x64_sys_ioctl+0x90/0xd0\n"
+        "[ 9.0] back to normal\n"
+    )
+    reports = extract_crash_reports(log, max_lines=5)
+    assert len(reports) == 1
+    # Mehrzeiliger Block inkl. Call-Trace (nicht nur die Signaturzeile).
+    assert "KASAN" in reports[0]
+    assert "Call Trace" in reports[0]
+    assert "__x64_sys_ioctl" in reports[0]
+
+
+def test_extract_crash_reports_dedups_repeats():
+    # Gleicher Report mit anderen Adressen/Zahlen -> ein Eintrag (Normalisierung).
+    one = (
+        "BUG: KASAN: stack-out-of-bounds in hevd+0x{a}\n"
+        "Write of size {n} at addr ffff8880000{a}\n"
+    )
+    log = one.format(a="11", n="520") + "\nidle\n" + one.format(a="ffaa", n="600")
+    reports = extract_crash_reports(log, max_lines=2)
+    assert len(reports) == 1
+
+
+def test_extract_crash_reports_multiple_distinct():
+    log = (
+        "BUG: KASAN: stack-out-of-bounds in a_func+0x1\n"
+        "idle line\n"
+        "general protection fault in b_func+0x2\n"
+    )
+    reports = extract_crash_reports(log, max_lines=1)
+    assert len(reports) == 2
+
+
+def test_extract_crash_reports_none_on_clean_log():
+    assert extract_crash_reports("boot ok\nlogin:\n") == []
 
 
 def test_decode_syscall_args_count_and_range():

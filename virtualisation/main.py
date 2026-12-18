@@ -19,9 +19,11 @@ Erkennung auf diesem Host, Letzteres druckt den vollstaendigen Kommandoplan.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shlex
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -98,6 +100,11 @@ def _grub_default_cmd(kver: str) -> str:
         "/etc/default/grub; "
         "printf 'GRUB_DISABLE_SUBMENU=true\\nGRUB_DEFAULT=saved\\n' "
         "| sudo tee -a /etc/default/grub >/dev/null; "
+        # Kernel-Meldungen (KASAN/Oops) zusaetzlich auf die serielle Konsole
+        # schicken, damit der Host sie bei einem VM-Tod noch einsammeln kann.
+        "grep -q console=ttyS0 /etc/default/grub || sudo sed -i "
+        "'s/^GRUB_CMDLINE_LINUX=\"\\(.*\\)\"/GRUB_CMDLINE_LINUX=\"\\1 "
+        "console=ttyS0,115200\"/' /etc/default/grub; "
         "sudo update-grub >/dev/null 2>&1; "
         "ENTRY=$(sed -n \"s/^menuentry '\\([^']*\\)'.*/\\1/p\" "
         f"/boot/grub/grub.cfg | grep -m1 -F {v}); "
@@ -166,6 +173,55 @@ class OrchestrationResult:
     steps: list[CmdResult]
     results_dir: str
     ok: bool
+    # Anzahl der aus dem seriellen Konsolen-Log geborgenen Crashes (Faelle, in
+    # denen der Bug die VM toetete, bevor kvr im Gast speichern konnte).
+    serial_crashes: int = 0
+
+
+def _harvest_serial_crashes(guest: GuestConfig, pipeline: ToolPipeline,
+                            results_dir: str) -> int:
+    """Serielles Konsolen-Log auf Kernel-Crashes pruefen und als Crash sichern.
+
+    Faengt die Faelle ab, in denen der Bug die VM toetet (SSH bricht ab), bevor
+    kvr im Gast den Crash schreiben konnte: Der KASAN-/Oops-Report steht dann
+    nur auf der seriellen Konsole, die hier (Host-Datei ``guest.serial_log``)
+    ausgewertet wird. Der erzeugte ``<id>.json`` liegt in ``results_dir/crashes``
+    und ist mit ``kvr triage``/``kvr report`` auswertbar (Report unter
+    ``artifacts.kmsg``). Gibt die Anzahl geborgener Crashes zurueck.
+    """
+    if not guest.serial_log:
+        return 0
+    try:
+        text = Path(guest.serial_log).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return 0
+    # Lazy, damit virtualisation nicht hart von kvr abhaengt.
+    from kvr.targets.linux import extract_crash_reports
+
+    reports = extract_crash_reports(text)
+    if not reports:
+        return 0
+    crashes_dir = Path(results_dir) / "crashes"
+    crashes_dir.mkdir(parents=True, exist_ok=True)
+    for snippet in reports:
+        cid = uuid.uuid4().hex[:12]
+        meta = {
+            "id": cid,
+            "target": f"Serial-Konsole ({pipeline.os_name})",
+            "os": pipeline.os_name,
+            "timed_out": False,
+            "output": snippet,
+            "artifacts": {
+                "source": "serial-console",
+                "kmsg": snippet,
+                "serial_log": str(guest.serial_log),
+            },
+            "input_size": 0,
+        }
+        (crashes_dir / f"{cid}.json").write_text(
+            json.dumps(meta, indent=2), encoding="utf-8"
+        )
+    return len(reports)
 
 
 def _run_restore_loop(
@@ -253,6 +309,12 @@ def orchestrate(
     #     Basis-Image unveraendert bleibt (cloud-init laeuft jeden Lauf frisch).
     if ephemeral_disk:
         guest.work_disk = str(Path(results_dir) / f"{guest.name}-disk.vmdk")
+
+    # 0c) Serielle Konsole in eine Host-Datei schreiben, damit Kernel-Crashes
+    #     auch dann geborgen werden, wenn der Bug die VM toetet (s.
+    #     _harvest_serial_crashes). Nur fuer echte Kernel-Ziele sinnvoll.
+    if pipeline.os_name != "demo" and guest.serial_log is None:
+        guest.serial_log = str(Path(results_dir) / "serial.log")
 
     # 1) VM anlegen + starten.
     steps += backend.provision(guest)
@@ -356,7 +418,14 @@ def orchestrate(
     if not keep:
         steps += backend.destroy(guest)
 
-    return OrchestrationResult(backend.name, steps, results_dir, ok=ok_run)
+    # 7) Serielles Konsolen-Log auswerten: Crashes, die die VM toeteten (SSH-
+    #    Abbruch) und daher nicht im Gast gespeichert werden konnten. Ein so
+    #    geborgener Crash ist ein Erfolg -> Lauf gilt dann als ok.
+    harvested = 0 if dry_run else _harvest_serial_crashes(guest, pipeline, results_dir)
+    return OrchestrationResult(
+        backend.name, steps, results_dir,
+        ok=ok_run or harvested > 0, serial_crashes=harvested,
+    )
 
 
 # -- CLI -------------------------------------------------------------------
@@ -388,6 +457,9 @@ def _print_plan(result: OrchestrationResult) -> None:
             print(f"  [FEHLER rc={step.returncode}] $ {ssh.join(step.argv)}")
             failed.append(step)
     print(f"\nErgebnis-Verzeichnis: {result.results_dir}")
+    if result.serial_crashes:
+        print(f"Serielle Konsole: {result.serial_crashes} Crash(es) geborgen "
+              f"(-> {result.results_dir}/crashes).")
     if failed:
         print("\nFehlgeschlagene Schritte (Details):")
         for step in failed:

@@ -100,6 +100,27 @@ stack-protector`-Meldung) liefern. Bleibt das aus, zuerst pruefen:
 - Ist `/dev/HackSysExtremeVulnerableDriver` da? Stimmt `device` in der Config?
 - Ist `max_input_size` > 512, damit `in_len` ueberhaupt ueberlaufen kann?
 
+## Crash-Erfassung ueber die serielle Konsole
+
+Ein getroffener HEVD-Bug reisst oft die **ganze VM** mit (der Stack-Overflow
+zerstoert den Rueckkehrzeiger). Dann bricht die SSH-Verbindung ab (`kvr fuzz`
+endet mit rc=255) und kvr kann den Crash **im Gast nicht mehr speichern** — der
+KASAN-Report steht nur noch auf der Kernel-Konsole.
+
+Damit er nicht verloren geht, haengt der Orchestrator (fuer `--os linux`
+automatisch) eine **serielle Konsole in eine Host-Datei** (`vm-results/serial.log`,
+`VBoxManage ... --uart1 0x3F8 4 --uartmode1 file`) und setzt im Gast
+`console=ttyS0`. Nach dem Lauf scannt er das Log (`scan_for_crash`,
+dieselben Signaturen wie die kmsg-Erkennung) und schreibt einen gefundenen
+Report als `vm-results/crashes/<id>.json` (Report unter `artifacts.kmsg`,
+`artifacts.source = "serial-console"`). So ein geborgener Crash gilt als Erfolg
+(der Lauf endet mit „Lauf erfolgreich"), und `kvr triage`/`kvr report` koennen
+ihn wie jeden anderen Crash auswerten.
+
+> Diagnose: `rc=255` beim `kvr fuzz`-Schritt = **VM-Tod** (Bug getriggert), nicht
+> ein kvr-Fehler. Taucht trotzdem kein Crash auf, `vm-results/serial.log` pruefen
+> — fehlt dort jede Kernel-Ausgabe, geht die Konsole nicht auf `ttyS0`.
+
 ## Grenzen / naechste Schritte
 
 - Arbitrary-Write (`0xC0206802`) braucht ueber die reine Laenge hinaus
