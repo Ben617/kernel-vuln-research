@@ -4,7 +4,10 @@ Unterstuetzte Interfaces (``config.target.linux.interface``):
 
 * **ioctl**  – ``ioctl(2)`` gegen ein Geraet (``device``). request-Code kommt aus
   einer Positivliste (``ioctl_requests``) oder aus den ersten 4 Payload-Bytes,
-  der Rest ist der Argumentpuffer.
+  der Rest ist der Argumentpuffer. ``ioctl_arg=inline`` (Default) uebergibt die
+  Fuzz-Bytes direkt als Puffer; ``ioctl_arg=indirect`` legt sie in einen eigenen
+  User-Puffer und uebergibt ein Deskriptor-Struct (Zeiger + Laenge, Reihenfolge
+  aus ``ioctl_struct``) – noetig fuer Windows-artige IOCTL-Treiber wie HEVD.
 * **syscall** – direkte Syscalls via ``libc.syscall``. Es werden NUR die in
   ``allowed_syscalls`` gelisteten Nummern aufgerufen (Positivliste, Pflicht).
 * **procfs** – schreibt den Payload in einen ``/proc``- bzw. ``/sys``-Pfad
@@ -26,6 +29,7 @@ import ctypes
 import errno
 import logging
 import os
+import struct
 import sys
 from typing import Any
 
@@ -81,6 +85,41 @@ def decode_syscall_args(data: bytes) -> list[int]:
         # In den Wertebereich von c_long (signed 64-bit) bringen.
         args.append(value & ((1 << 63) - 1))
     return args
+
+
+# Erlaubte Felder eines indirekten ioctl-Deskriptor-Structs (siehe
+# LinuxTargetConfig.ioctl_struct). Jedes Feld ist 8 Byte, little-endian.
+_IOCTL_STRUCT_FIELDS = frozenset({"in_ptr", "in_len", "out_ptr", "out_len", "pad"})
+
+
+def pack_ioctl_struct(
+    fields: list[str],
+    *,
+    in_ptr: int,
+    in_len: int,
+    out_ptr: int,
+    out_len: int,
+) -> bytes:
+    """Ein Deskriptor-Struct fuer ioctl_arg=indirect packen.
+
+    ``fields`` legt die Reihenfolge fest; jedes Feld wird als vorzeichenloses
+    64-bit-little-endian-Wort geschrieben. Unbekannte Felder loesen einen
+    ValueError aus (Config ist bereits per Literal abgesichert, dies faengt den
+    Rest ab).
+    """
+    values = {
+        "in_ptr": in_ptr,
+        "in_len": in_len,
+        "out_ptr": out_ptr,
+        "out_len": out_len,
+        "pad": 0,
+    }
+    out = bytearray()
+    for field in fields:
+        if field not in values:
+            raise ValueError(f"Unbekanntes ioctl_struct-Feld: {field!r}")
+        out += struct.pack("<Q", values[field] & ((1 << 64) - 1))
+    return bytes(out)
 
 
 class _Timeout:
@@ -185,6 +224,9 @@ class LinuxTarget(Target):
         self.device: str | None = lc.device
         self.ioctl_requests: list[int] = list(lc.ioctl_requests or [])
         self.allowed_syscalls: list[int] = list(lc.allowed_syscalls or [])
+        self.ioctl_arg: str = lc.ioctl_arg
+        self.ioctl_struct: list[str] = list(lc.ioctl_struct or [])
+        self.ioctl_out_size: int = int(lc.ioctl_out_size)
         self.timeout_s: float = float(self.config.fuzzing.timeout_s)
 
         self._fd: int = -1
@@ -293,23 +335,51 @@ class LinuxTarget(Target):
         return [c.to_bytes(4, "little") for c in self.config.target.linux.ioctl_requests]
 
     # -- Interface-Implementierungen --------------------------------------
+    def _select_ioctl_request(self, payload: bytes) -> tuple[int, bytes]:
+        """request-Code und zugehoerige Nutzbytes aus dem Payload ableiten.
+
+        Mit Positivliste waehlt das erste Payload-Byte den Code (Rest = arg),
+        sonst bilden die ersten 4 Bytes den Code (Rest = arg).
+        """
+        if self.ioctl_requests:
+            sel = payload[0] if payload else 0
+            return self.ioctl_requests[sel % len(self.ioctl_requests)], payload
+        if len(payload) >= 4:
+            return int.from_bytes(payload[:4], "little"), payload[4:]
+        return 0, payload
+
     def _do_ioctl(self, payload: bytes) -> str:
         import fcntl  # Linux-only, daher lazy
 
-        if self.ioctl_requests:
-            sel = payload[0] if payload else 0
-            request = self.ioctl_requests[sel % len(self.ioctl_requests)]
-            arg = payload
-        elif len(payload) >= 4:
-            request = int.from_bytes(payload[:4], "little")
-            arg = payload[4:]
-        else:
-            request = 0
-            arg = payload
+        request, arg = self._select_ioctl_request(payload)
+        if self.ioctl_arg == "indirect":
+            return self._do_ioctl_indirect(fcntl, request, arg)
 
         buf = bytearray(arg) if arg else bytearray(1)
         fcntl.ioctl(self._fd, request, buf, True)
         return f"ioctl request=0x{request:x} arglen={len(arg)}"
+
+    def _do_ioctl_indirect(self, fcntl: Any, request: int, arg: bytes) -> str:
+        """Fuzz-Bytes in einen eigenen User-Puffer legen und ein Deskriptor-
+        Struct (Zeiger + Laenge) als ioctl-Argument uebergeben.
+
+        Das ist der Weg fuer Windows-artige IOCTL-Treiber auf Linux (z.B. HEVD),
+        die aus dem Argument einen User-Pointer lesen und ihn dereferenzieren.
+        """
+        content = bytes(arg) or b"\x00"
+        in_buf = ctypes.create_string_buffer(content, len(content))
+        out_buf = ctypes.create_string_buffer(self.ioctl_out_size)
+        desc = pack_ioctl_struct(
+            self.ioctl_struct,
+            in_ptr=ctypes.addressof(in_buf),
+            in_len=len(content),
+            out_ptr=ctypes.addressof(out_buf),
+            out_len=self.ioctl_out_size,
+        )
+        desc_buf = bytearray(desc)
+        # in_buf/out_buf muessen bis nach dem Aufruf am Leben bleiben (Locals).
+        fcntl.ioctl(self._fd, request, desc_buf, True)
+        return f"ioctl(indirect) request=0x{request:x} in_len={len(content)}"
 
     def _do_procfs(self, payload: bytes) -> str:
         written = os.write(self._fd, payload)

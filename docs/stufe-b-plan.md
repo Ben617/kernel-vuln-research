@@ -24,6 +24,8 @@ Dieses Dokument buendelt, was dafuer vorbereitet ist und was noch zu tun ist.
 | KASAN-Crash-Erkennung via /dev/kmsg | **im Code vorhanden** | `src/kvr/targets/linux.py` |
 | Triage/Bewertung/Report | **im Code vorhanden** | `src/kvr/triage/` |
 | VM-Orchestrierung + Restore-Schleife | **im Code vorhanden** | `virtualisation/` |
+| Indirekter ioctl-Modus (Zeiger + Laenge) | **im Code vorhanden** | `src/kvr/targets/linux.py` (`ioctl_arg: indirect`) |
+| HEVD-Linux als Referenzziel | **eingerichtet** | [hevd-linux.md](hevd-linux.md) |
 
 Das Geruest steht also. Die eigentliche Stufe-B-Arbeit teilt sich in **drei
 Saeulen**.
@@ -42,18 +44,21 @@ Der Fuzzer ruft nur, was du ihm nennst. Fuer jedes neue Ziel:
 - [ ] Ziel-Dictionary unter `dicts/<ziel>.txt` anlegen (Magic-Werte, Groessen,
       Typ-Felder) und `dict_path` setzen.
 
-**Startpunkt zum Ueben an echtem, aber ungefaehrlichem Code:** HEVD
-(HackSys Extreme Vulnerable Driver) fuer Linux — ein realer, offen
-dokumentierter Treiber mit bekannten Bugklassen. Erster konkreter Schritt
-waere, HEVD als Stufe-B-Referenzziel einzurichten (siehe
-[setup-hevd-linux.sh](../virtualisation/scripts/setup-hevd-linux.sh)).
+**Referenzziel eingerichtet:** HEVD-Linux (HackSys Extreme Vulnerable Driver)
+steht als erstes echtes Ziel bereit — Setup-Skript, Config, Dictionary und
+Runbook: [hevd-linux.md](hevd-linux.md). Es diente zugleich als erster Nutzer
+des indirekten ioctl-Modus (siehe Saeule 2).
 
 ## Saeule 2 — Struktur-bewusste Eingaben (Framework-Erweiterung)
 
 Echte ioctls erwarten gueltige Structs; reines Byte-Fuzzing scheitert an
-Laengen-Checks, Magic-Werten und `copy_from_user`-Groessen. Vorbereitet ist das
-Dictionary (deckt Einzelwerte ab); fuer tiefere Pfade fehlt:
+Laengen-Checks, Magic-Werten und `copy_from_user`-Groessen.
 
+- [x] **Indirekter ioctl-Modus** (`ioctl_arg: indirect`): kvr legt die Fuzz-
+      Bytes in einen eigenen User-Puffer und uebergibt ein Deskriptor-Struct
+      (Zeiger + Laenge, Reihenfolge aus `ioctl_struct`). Damit lassen sich
+      Windows-artige IOCTL-Treiber auf Linux fuzzen (erster Nutzer: HEVD).
+      Erledigt in `src/kvr/targets/linux.py`.
 - [ ] **Seed-Korpus** aus gueltigen ioctl-Argumenten je Ziel (legitime Aufrufe
       aufzeichnen oder von Hand bauen) nach `corpus/` legen — die Engine laedt
       den Korpus beim Start (`corpus.load_entries`).
@@ -80,8 +85,8 @@ Echte Bugs brauchen lange Laeufe und Parallelitaet:
 
 ## Empfohlene Reihenfolge
 
-1. **HEVD-Linux als Referenzziel** einrichten (Saeule 1 an echtem Code ueben) —
-   kleiner, klar abgegrenzter Schritt, baut direkt auf Stufe A auf.
+1. ~~**HEVD-Linux als Referenzziel** einrichten~~ — erledigt, inkl. indirektem
+   ioctl-Modus ([hevd-linux.md](hevd-linux.md)).
 2. **Seed-Korpus + Dictionary** fuer dieses Ziel aufbauen (Saeule 2, ohne
    neuen Code — erst damit zeigt sich, wie weit generisches Fuzzing kommt).
 3. **Struktur-bewusster Mutator** (Saeule 2, Code) — die inhaltlich groesste

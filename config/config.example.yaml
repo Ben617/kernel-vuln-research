@@ -32,6 +32,9 @@ target:
     interface: "ioctl"       # syscall | ioctl | procfs
     device: "/dev/null"      # Geraet (ioctl) bzw. /proc|/sys-Pfad (procfs)
     ioctl_requests: []       # optionale Positivliste von request-Codes; leer = aus Payload
+    ioctl_arg: "inline"      # inline = Fuzz-Bytes sind der Puffer; indirect = Zeiger+Laenge-Struct
+    ioctl_struct: []         # nur fuer indirect, z.B. [in_ptr, in_len, out_ptr, out_len] (HEVD)
+    ioctl_out_size: 4096     # nur fuer indirect: Groesse des Ausgabe-Scratch-Puffers
     allowed_syscalls: []     # PFLICHT fuer interface=syscall, z.B. [16]  # 16 = ioctl
     kmsg: true               # Crash-Erkennung ueber /dev/kmsg (meist root noetig)
   # Windows-spezifisch

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class EngagementConfig(BaseModel):
@@ -45,6 +45,37 @@ class LinuxTargetConfig(BaseModel):
     allowed_syscalls: list[int] = Field(default_factory=list)
     # Crash-Erkennung ueber /dev/kmsg (KASAN/BUG/Oops ...). Braucht i.d.R. root.
     kmsg: bool = True
+    # Wie das ioctl-Argument uebergeben wird (nur interface=ioctl):
+    #   inline   = die Fuzz-Bytes sind DIREKT der ioctl-Puffer (passt zu Treibern
+    #              wie kvr_vuln, die copy_from_user(arg, len) machen).
+    #   indirect = kvr legt die Fuzz-Bytes in einen eigenen User-Puffer und
+    #              uebergibt ein Deskriptor-Struct (Zeiger + Laenge), wie es
+    #              Windows-artige IOCTL-Treiber auf Linux erwarten (z.B. HEVD,
+    #              das ein {input_ptr, input_len, output_ptr, output_len}-Struct
+    #              liest und input_ptr als User-Pointer dereferenziert).
+    ioctl_arg: Literal["inline", "indirect"] = "inline"
+    # Feldreihenfolge des Deskriptor-Structs fuer ioctl_arg=indirect. Jedes Feld
+    # ist 8 Byte (64-bit, little-endian). Erlaubt:
+    #   in_ptr  = Adresse des Eingabepuffers (mit den Fuzz-Bytes)
+    #   in_len  = Laenge des Eingabepuffers
+    #   out_ptr = Adresse eines Ausgabe-Scratch-Puffers
+    #   out_len = Groesse des Ausgabepuffers (= ioctl_out_size)
+    #   pad     = acht Null-Bytes (Platzhalter/reserviertes Feld)
+    # HEVD-Linux z.B.: [in_ptr, in_len, out_ptr, out_len].
+    ioctl_struct: list[Literal["in_ptr", "in_len", "out_ptr", "out_len", "pad"]] = Field(
+        default_factory=list
+    )
+    # Groesse des Ausgabe-Scratch-Puffers fuer ioctl_arg=indirect.
+    ioctl_out_size: int = 4096
+
+    @model_validator(mode="after")
+    def _check_indirect(self) -> LinuxTargetConfig:
+        if self.ioctl_arg == "indirect" and not self.ioctl_struct:
+            raise ValueError(
+                "ioctl_arg=indirect erfordert 'ioctl_struct' (Feldreihenfolge des "
+                "Deskriptor-Structs, z.B. [in_ptr, in_len, out_ptr, out_len])."
+            )
+        return self
 
 
 class WindowsTargetConfig(BaseModel):

@@ -1,0 +1,30 @@
+# Dictionary fuer HEVD-Linux (siehe config.hevd-linux.example.yaml).
+#
+# Format (src/kvr/fuzzing/dictionary.py): ein Token je Zeile; '#'/Leerzeilen
+# ignoriert. 0x.. = 4-Byte-LE-Int, "text" = UTF-8-Bytes, sonst Hex-Bytes.
+#
+# Im indirekten Modus landen diese Tokens im Eingabepuffer (nicht als
+# request-Code). Nuetzlich sind vor allem Werte rund um BUFFER_SIZE=512, damit
+# der Mutator schnell Laengen > 512 erzeugt (Stack-Overflow), sowie typische
+# Grenz-/Flag-Werte.
+
+# --- rund um BUFFER_SIZE (512) ---
+0x1ff
+0x200
+0x201
+0x240
+0x400
+
+# --- groessere Laengen, um den Ueberlauf sicher zu treffen ---
+0x800
+0x1000
+
+# --- erreichbare ioctl-Codes (Referenz; Selektor ist Payload-Byte 0) ---
+0xc0206800
+0xc0206802
+0xc0206809
+0xc020680b
+
+# --- Grenzwerte ---
+0x0
+0xffffffff
