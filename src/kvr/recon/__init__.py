@@ -1,0 +1,29 @@
+"""Statische Ziel-Analyse (Recon).
+
+Leitet die Angriffsflaeche eines Treibers aus seinen Quellen ab (Saeule 1 in
+``docs/stufe-b-plan.md``), statt sie von Hand in ``config.yaml`` einzutragen:
+ioctl-Codes (``_IO*``-Makros), Deskriptor-Struct, Geraete-Knoten und Magic-
+Werte -> Config-Fragment + Dictionary + optionales Mutator-Layout.
+
+Reine Textanalyse: liest nur, fuehrt nichts aus (s. ``docs/static-analysis-plan.md``).
+Das ``.ko``-/Binary-Backend und Bug-Heuristiken sind die dokumentierten
+Folgephasen.
+"""
+
+from __future__ import annotations
+
+from kvr.recon.cstruct import CField, descriptor_struct, parse_struct, to_field_specs
+from kvr.recon.ioctl import IoctlSpec, parse_ioctl_macros
+from kvr.recon.source import ReconResult, recon_sources, recon_text
+
+__all__ = [
+    "CField",
+    "IoctlSpec",
+    "ReconResult",
+    "descriptor_struct",
+    "parse_ioctl_macros",
+    "parse_struct",
+    "recon_sources",
+    "recon_text",
+    "to_field_specs",
+]

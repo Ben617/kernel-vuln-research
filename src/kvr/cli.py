@@ -7,6 +7,7 @@ Befehle:
     kvr triage [opts]        Crash-Verzeichnis auswerten
     kvr report --crash FILE  Report aus einem Crash erzeugen
     kvr minimize             Korpus auf coverage-aequivalente Teilmenge reduzieren
+    kvr recon SRC...         Angriffsflaeche eines Treibers aus Quellen ableiten
 """
 
 from __future__ import annotations
@@ -183,6 +184,46 @@ def minimize(
         f"[green]Minimiert[/]: {len(cov_entries)} coverage-Eingaben -> {len(kept)} "
         f"({removed} entfernt)."
     )
+
+
+@app.command()
+def recon(
+    source: list[Path] = typer.Argument(
+        ..., help="Treiber-Quellen (.h/.c oder Verzeichnisse)."
+    ),
+    out: Path | None = typer.Option(
+        None, "--out", help="Config-Fragment hierhin schreiben (sonst nach stdout)."
+    ),
+    dict_out: Path | None = typer.Option(
+        None, "--dict", help="Zielspezifisches Dictionary hierhin schreiben."
+    ),
+) -> None:
+    """Angriffsflaeche eines Treibers statisch aus den Quellen ableiten.
+
+    Loest ioctl-Codes, Deskriptor-Struct, Geraete-Knoten und Magic-Werte auf
+    und gibt ein Config-Fragment (+ optional Dictionary) aus. Reine Lese-
+    Analyse. Das Ergebnis ist ein VORSCHLAG – vor dem Fuzzing sichten.
+    """
+    from kvr.recon.emit import emit_config_fragment, emit_dict
+    from kvr.recon.source import recon_sources
+
+    result = recon_sources([str(p) for p in source])
+    fragment = emit_config_fragment(result)
+    if out:
+        out.write_text(fragment, encoding="utf-8")
+        console.print(f"[green]Config-Fragment geschrieben:[/] {out}")
+    else:
+        # Verbatim ausgeben: eckige Klammern (ioctl_struct) sind kein Rich-Markup.
+        console.print(fragment, markup=False, highlight=False)
+    if dict_out:
+        dict_out.write_text(emit_dict(result), encoding="utf-8")
+        console.print(f"[green]Dictionary geschrieben:[/] {dict_out}")
+    console.print(
+        f"[bold]{len(result.ioctls)} ioctl-Code(s)[/], "
+        f"device={result.device or '?'}, descriptor={result.descriptor or '-'}"
+    )
+    for note in result.notes:
+        console.print(f"[yellow]Hinweis:[/] {note}")
 
 
 if __name__ == "__main__":

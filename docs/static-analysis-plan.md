@@ -95,19 +95,26 @@ src/kvr/recon/
 
 ## Phasen
 
-1. **MVP (Extraktor A, Quellen, nur Regex)**: `_IO*`-Makros + `#define`s +
-   Device-Name -> Config-Fragment + Dictionary. Gegen HEVD validieren: muss die
-   4 bekannten Codes, `sizeof 32` und `/dev/HackSys…` reproduzieren, die wir
-   heute von Hand gesetzt haben -> Referenz steht fest, der Test ist eindeutig.
-2. **Struct-Inferenz**: die ioctl-Argument-`struct` parsen -> `ioctl_struct` +
-   Seed (ein gueltiger Aufruf je Handler). Bindet den feld-bewussten Mutator an.
-3. **Extraktor B (Binary)**: Symbole/Strings aus dem `.ko`, dann Disassembly der
-   `*_ioctl`-Switch -> Codes. Fuer Closed-Source-Ziele.
-4. **Heuristik-Kandidaten** (optional): offensichtliche Muster markieren
+1. ~~**MVP (Extraktor A, Quellen, nur Regex)**~~ — **erledigt**. `_IO*`-Makros +
+   `#define`s + Device-Name -> Config-Fragment + Dictionary. Gegen HEVD
+   validiert (Test `test_recon.py`): die bekannten Codes (`0xC0206800`,
+   `0xC0206802`), `size 32` und `/dev/HackSys…` werden selbst hergeleitet.
+   Umgesetzt in `src/kvr/recon/` (`ioctl.py`, `source.py`, `emit.py`), CLI
+   `kvr recon SRC... [--out] [--dict]`.
+2. ~~**Struct-Inferenz**~~ — **erledigt**. Die ioctl-Argument-`struct` wird
+   geparst (`cstruct.py`): ein Zeiger-Deskriptor -> `ioctl_struct`
+   (`[in_ptr,in_len,out_ptr,out_len]`, indirekter Modus); ein flaches
+   Eingabe-Struct -> `fuzzing.structure`-Layout fuer den feld-bewussten Mutator
+   (`len`/`bytes`-Felder, `of`-Bezug). Round-Trip gegen die echte Config/den
+   echten Dictionary-Parser getestet.
+3. **Extraktor B (Binary)** — offen. Symbole/Strings aus dem `.ko`, dann
+   Disassembly der `*_ioctl`-Switch -> Codes. Fuer Closed-Source-Ziele.
+4. **Heuristik-Kandidaten** (optional) — offen. Offensichtliche Muster markieren
    (ungepruefte `copy_from_user`-Groesse, fehlende Bereichspruefung) als
    Priorisierungs-Hinweis fuer den Fuzzer — nie als "Bug-Beweis", nur als Zeiger.
 
-Jede Phase ist ein eigener Branch; 1 und 2 bringen den Grossteil des Nutzens.
+Jede Phase ist ein eigener Branch. **1 und 2 sind umgesetzt** (quellenbasiert) und
+bringen den Grossteil des Nutzens; 3 und 4 bleiben als Ausbau.
 
 ## Abgrenzung / Grenzen
 
