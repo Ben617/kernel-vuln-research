@@ -27,7 +27,9 @@ set -eux
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y build-essential git
+# HEVD nutzt ein CMake-basiertes Build-System (Driver/CMake/LKM.cmake erzeugt
+# ein Kbuild) -> cmake wird zusaetzlich zu build-essential/git gebraucht.
+apt-get install -y build-essential git cmake
 
 # Kernel-Header fuer den Modul-Build. Bei einem selbstgebauten KASAN-Kernel sind
 # sie bereits per .deb installiert (/lib/modules/$(uname -r)/build existiert dann)
@@ -46,20 +48,23 @@ if [ ! -d HEVD ]; then
     git clone --depth 1 https://github.com/hacksysteam/HackSysExtremeVulnerableDriver.git HEVD
 fi
 
-# Linux-Modul bauen. Pfad im Repo: Driver/HEVD/Linux
-SRC=/opt/HEVD/Driver/HEVD/Linux
-if [ ! -d "$SRC" ]; then
-    echo "Linux-Quellpfad $SRC nicht gefunden – Repo-Struktur geaendert?" >&2
-    find /opt/HEVD/Driver -maxdepth 3 -type d >&2
+# Linux-Modul bauen. Das Repo baut ueber CMake (Driver/CMakeLists.txt ->
+# include(LKM) -> erzeugt ein Kbuild und ruft 'make -C /lib/modules/$(uname -r)/
+# build M=<build> modules' auf). Der Build laeuft also im Driver-Verzeichnis,
+# NICHT per 'make' direkt im Linux-Ordner (dort liegt nur eine CMakeLists.txt).
+DRIVER=/opt/HEVD/Driver
+if [ ! -f "$DRIVER/CMakeLists.txt" ]; then
+    echo "HEVD-Driver-CMake ($DRIVER/CMakeLists.txt) nicht gefunden – Repo-Struktur geaendert?" >&2
+    find /opt/HEVD -maxdepth 3 -name CMakeLists.txt >&2
     exit 1
 fi
-cd "$SRC"
-make
+cmake -S "$DRIVER" -B "$DRIVER/build"
+cmake --build "$DRIVER/build" -j"$(nproc)"
 
-# Gebautes Modul finden und laden.
-KO="$(find . -maxdepth 1 -name '*.ko' | head -n1)"
+# Gebautes Modul finden und laden (Modulname kleingeschrieben -> hevd.ko).
+KO="$(find "$DRIVER/build" -maxdepth 2 -name '*.ko' | head -n1)"
 if [ -z "$KO" ]; then
-    echo "Kein .ko gebaut – make-Ausgabe pruefen." >&2
+    echo "Kein .ko gebaut – CMake-/Build-Ausgabe pruefen." >&2
     exit 1
 fi
 insmod "$KO" || { dmesg | tail -20; exit 1; }

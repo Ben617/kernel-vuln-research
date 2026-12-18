@@ -21,10 +21,7 @@ import ctypes
 import logging
 import os
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, cast
-
-if TYPE_CHECKING:
-    import mmap
+from typing import cast
 
 log = logging.getLogger("kvr.kcov")
 
@@ -46,6 +43,43 @@ KCOV_TRACE_PC = 0
 KCOV_PATH = "/sys/kernel/debug/kcov"
 
 
+def _mmap_cover(fd: int, length: int) -> int:
+    """KCOV-Puffer via libc ``mmap(2)`` mappen und die Adresse zurueckgeben.
+
+    Pythons ``mmap.mmap`` ``fstat``et regulaere Dateien und lehnt ab, wenn die
+    gewuenschte Laenge groesser als ``st_size`` ist ("mmap length is greater
+    than file size"). Die debugfs-Datei ``/sys/kernel/debug/kcov`` meldet aber
+    ``st_size == 0``, obwohl der Kernel nach ``KCOV_INIT_TRACE`` sehr wohl einen
+    Puffer bereitstellt (sein mmap-Handler ignoriert die Dateigroesse). Daher
+    ``mmap(2)`` direkt ueber libc aufrufen und so den Python-Check umgehen.
+    """
+    import mmap as _mmap
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mmap.restype = ctypes.c_void_p
+    libc.mmap.argtypes = [
+        ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, ctypes.c_long,
+    ]
+    addr = libc.mmap(
+        None, length, _mmap.PROT_READ | _mmap.PROT_WRITE, _mmap.MAP_SHARED, fd, 0
+    )
+    # MAP_FAILED == (void*)-1 -> c_void_p liefert die groesste uintptr-Zahl;
+    # NULL -> None.
+    map_failed = (1 << (8 * ctypes.sizeof(ctypes.c_void_p))) - 1
+    if addr is None or int(addr) == map_failed:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err) if err else "mmap MAP_FAILED")
+    return int(addr)
+
+
+def _munmap(addr: int, length: int) -> None:
+    """Ein per :func:`_mmap_cover` erzeugtes Mapping wieder freigeben."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    libc.munmap(ctypes.c_void_p(addr), length)
+
+
 def extract_pcs(words: Sequence[int]) -> list[int]:
     """Aus dem KCOV-Puffer die erfassten Program-Counter lesen.
 
@@ -65,14 +99,14 @@ class KcovTracer:
         self.cover_size = cover_size
         self.path = path
         self.fd = -1
-        self._mm: mmap.mmap | None = None
+        self._addr = 0
+        self._length = 0
         self._cover: ctypes.Array | None = None
         self.enabled = False
 
     def open(self) -> bool:
         """KCOV oeffnen, Puffer anfordern und mappen. False bei Nichtverfuegbarkeit."""
         import fcntl
-        import mmap
 
         try:
             self.fd = os.open(self.path, os.O_RDWR)
@@ -86,11 +120,11 @@ class KcovTracer:
             return False
         try:
             fcntl.ioctl(self.fd, KCOV_INIT_TRACE, self.cover_size)
-            length = self.cover_size * ctypes.sizeof(ctypes.c_ulong)
-            self._mm = mmap.mmap(
-                self.fd, length, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE
-            )
-            self._cover = (ctypes.c_ulong * self.cover_size).from_buffer(self._mm)
+            self._length = self.cover_size * ctypes.sizeof(ctypes.c_ulong)
+            # Direkt via libc mmap(2) -> Pythons st_size-Pruefung umgehen
+            # (debugfs-kcov meldet st_size 0), s. _mmap_cover.
+            self._addr = _mmap_cover(self.fd, self._length)
+            self._cover = (ctypes.c_ulong * self.cover_size).from_address(self._addr)
         except OSError as exc:
             log.warning("KCOV-Initialisierung fehlgeschlagen: %s", exc)
             self.close()
@@ -128,14 +162,15 @@ class KcovTracer:
 
     def close(self) -> None:
         self.disable()
-        # ctypes-View loesen, bevor der mmap geschlossen wird (sonst BufferError).
+        # ctypes-View loesen, bevor das Mapping freigegeben wird.
         self._cover = None
-        if self._mm is not None:
+        if self._addr:
             try:
-                self._mm.close()
-            except (BufferError, OSError):
+                _munmap(self._addr, self._length)
+            except OSError:
                 pass
-            self._mm = None
+            self._addr = 0
+            self._length = 0
         if self.fd >= 0:
             try:
                 os.close(self.fd)

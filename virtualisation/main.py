@@ -66,6 +66,45 @@ def _sudo_prefix(pipeline: ToolPipeline) -> str:
     return "" if pipeline.os_name == "demo" else "sudo "
 
 
+def _kernel_version_from_debs(kernel_debs: list[str] | None) -> str | None:
+    """Kernel-Release (uname -r) aus dem ``linux-image``-.deb-Dateinamen ziehen.
+
+    ``linux-image-6.6.0_6.6.0-2_amd64.deb`` -> ``6.6.0``. Das ``-dbg``-Paket
+    wird ausgelassen. Ergebnis dient dazu, GRUB gezielt auf diesen Kernel zu
+    setzen (s. ``_grub_default_cmd``).
+    """
+    if not kernel_debs:
+        return None
+    for deb in kernel_debs:
+        name = Path(deb).name
+        if name.startswith("linux-image-") and "-dbg" not in name:
+            return name[len("linux-image-"):].split("_", 1)[0]
+    return None
+
+
+def _grub_default_cmd(kver: str) -> str:
+    """GRUB so einstellen, dass der gerade installierte EIGENE Kernel bootet.
+
+    Noetig, weil ein Cloud-Image oft einen HOEHEREN Standardkernel mitbringt
+    (z.B. Debian 13 -> 6.12), den GRUB sonst als Default waehlt -> der selbst
+    gebaute KASAN/KCOV-Kernel wuerde installiert, aber nie gebootet. Mit
+    abgeschalteten Submenues liegen alle Kernel-Eintraege flach, sodass der
+    passende per Titel (enthaelt die Version) als 'saved default' gesetzt
+    werden kann.
+    """
+    v = shlex.quote(kver)
+    return (
+        "sudo sed -i '/^GRUB_DISABLE_SUBMENU=/d;/^GRUB_DEFAULT=/d' "
+        "/etc/default/grub; "
+        "printf 'GRUB_DISABLE_SUBMENU=true\\nGRUB_DEFAULT=saved\\n' "
+        "| sudo tee -a /etc/default/grub >/dev/null; "
+        "sudo update-grub >/dev/null 2>&1; "
+        "ENTRY=$(sed -n \"s/^menuentry '\\([^']*\\)'.*/\\1/p\" "
+        f"/boot/grub/grub.cfg | grep -m1 -F {v}); "
+        'test -n "$ENTRY" && sudo grub-set-default "$ENTRY"'
+    )
+
+
 def remote_install_script(pipeline: ToolPipeline) -> str:
     """kvr im Gast entpacken und installieren (einmalig, vor dem Fuzzing)."""
     d = shlex.quote(pipeline.remote_dir)
@@ -75,6 +114,10 @@ def remote_install_script(pipeline: ToolPipeline) -> str:
         "(command -v cloud-init >/dev/null && sudo cloud-init status --wait) || true; "
         f"mkdir -p {d}; cd {d}; "
         f"tar xzf {d}/{TARBALL} -C {d}; "
+        # Debian-Cloud-Images bringen oft kein python3-venv mit (ensurepip
+        # fehlt) -> sonst scheitert 'python3 -m venv' und kvr wird nie
+        # installiert. Best-effort nachziehen.
+        "sudo apt-get install -y python3-venv >/dev/null 2>&1 || true; "
         "python3 -m venv .venv; "
         "./.venv/bin/pip install -e . >/dev/null"
     )
@@ -226,6 +269,18 @@ def orchestrate(
             steps += backend.destroy(guest)
         return OrchestrationResult(backend.name, steps, results_dir, ok=False)
 
+    # 2.0) WICHTIG vor jeglichem apt/dpkg: warten, bis cloud-init den Erststart
+    #      abgeschlossen hat. Sonst kollidiert die Kernel-Installation mit dem
+    #      noch laufenden apt-Lauf von cloud-init (dpkg-Frontend-Lock) und der
+    #      anschliessende Reboot wird abgelehnt (cloud-init haelt waehrend des
+    #      Erststarts einen Shutdown-Inhibitor). '|| true' -> Schritt bricht
+    #      nicht ab, falls cloud-init fehlt. (Fuer die kvr-Installation weiter
+    #      unten ist der Wait zusaetzlich in remote_install_script enthalten.)
+    record(ssh.run_in_guest(
+        guest, runner,
+        "command -v cloud-init >/dev/null && sudo cloud-init status --wait || true",
+    ))
+
     # 2a) Optional: KASAN/KCOV-Kernel installieren und hineinbooten. Mehrere
     #     .deb sind erlaubt (z.B. linux-image + linux-headers – Letztere werden
     #     fuer den Bau von Out-of-tree-Modulen wie HEVD im Gast gebraucht). Der
@@ -237,10 +292,13 @@ def orchestrate(
             remote_debs.append(remote_deb)
             record(ssh.copy_in(guest, runner, deb, remote_deb))
         quoted = " ".join(shlex.quote(d) for d in remote_debs)
-        record(ssh.run_in_guest(
-            guest, runner,
-            f"sudo dpkg -i {quoted} || sudo apt-get -y -f install",
-        ))
+        install_cmd = f"sudo dpkg -i {quoted} || sudo apt-get -y -f install"
+        # GRUB gezielt auf den eigenen Kernel setzen (sonst bootet das Image
+        # weiter seinen hoeheren Standardkernel, s. _grub_default_cmd).
+        kver = _kernel_version_from_debs(kernel_debs)
+        if kver:
+            install_cmd += "; " + _grub_default_cmd(kver)
+        record(ssh.run_in_guest(guest, runner, install_cmd))
         steps.append(ssh.run_in_guest(guest, runner, "sudo reboot"))
         ssh_sleep(10)
         if not ssh.wait_for_ssh(guest, runner, sleep=ssh_sleep):
@@ -312,12 +370,46 @@ def _print_detection(caps: dict[str, Capability], chosen: str | None) -> None:
     print(f"\nAuto-Auswahl: {chosen or 'KEINES verfuegbar'}")
 
 
+def _tail(text: str, lines: int = 20) -> str:
+    """Letzte ``lines`` nicht-leeren Zeilen eines Ausgabetexts, eingerueckt."""
+    kept = [ln for ln in text.splitlines() if ln.strip()]
+    return "\n".join("      " + ln for ln in kept[-lines:])
+
+
 def _print_plan(result: OrchestrationResult) -> None:
     print(f"Backend: {result.backend}")
     print("Geplante/ausgefuehrte Kommandos:")
+    failed = []
     for step in result.steps:
-        print(f"  $ {ssh.join(step.argv)}")
+        # Im Dry-Run gibt es keine echten Rueckgabecodes -> nur Kommando zeigen.
+        if getattr(step, "returncode", 0) == 0:
+            print(f"  $ {ssh.join(step.argv)}")
+        else:
+            print(f"  [FEHLER rc={step.returncode}] $ {ssh.join(step.argv)}")
+            failed.append(step)
     print(f"\nErgebnis-Verzeichnis: {result.results_dir}")
+    if failed:
+        print("\nFehlgeschlagene Schritte (Details):")
+        for step in failed:
+            print(f"\n  rc={step.returncode}: {ssh.join(step.argv)}")
+            if step.stderr.strip():
+                print("    stderr:")
+                print(_tail(step.stderr))
+            if step.stdout.strip():
+                print("    stdout:")
+                print(_tail(step.stdout))
+    # Fuzz-/Triage-Ausgabe immer zeigen (auch bei Erfolg) -> Iterationen,
+    # Coverage, gefundene Crashes sind sonst unsichtbar.
+    def _is_fuzz(step: CmdResult) -> bool:
+        joined = " ".join(step.argv)
+        return "kvr" in joined and ("fuzz" in joined or "triage" in joined)
+
+    shown = [s for s in result.steps if _is_fuzz(s) and s.stdout.strip() and s not in failed]
+    if shown:
+        print("\nFuzz-/Triage-Ausgabe:")
+        for step in shown:
+            print(f"\n  $ {ssh.join(step.argv)}")
+            print(_tail(step.stdout, 25))
 
 
 def build_parser() -> argparse.ArgumentParser:

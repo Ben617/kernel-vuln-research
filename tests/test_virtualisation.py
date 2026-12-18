@@ -13,6 +13,7 @@ from virtualisation.backends import backend_names, get_backend, kvm, virtualbox,
 from virtualisation.base import GuestConfig, RecordingRunner, ToolPipeline
 from virtualisation.detect import detect_all, pick_backend
 from virtualisation.main import (
+    _kernel_version_from_debs,
     main,
     orchestrate,
     remote_fuzz_script,
@@ -476,6 +477,37 @@ def test_orchestrate_installs_multiple_kernel_debs_in_one_dpkg(tmp_path):
     assert len(dpkg) == 1
     assert "linux-image-6.6-kasan.deb" in dpkg[0] and "linux-headers-6.6-kasan.deb" in dpkg[0]
     assert sum(1 for s in joined if "reboot" in s) == 1
+
+
+def test_kernel_version_from_debs_picks_image_skips_dbg():
+    debs = [
+        "/x/linux-headers-6.6.0_6.6.0-2_amd64.deb",
+        "/x/linux-image-6.6.0-dbg_6.6.0-2_amd64.deb",
+        "/x/linux-image-6.6.0_6.6.0-2_amd64.deb",
+    ]
+    assert _kernel_version_from_debs(debs) == "6.6.0"
+    assert _kernel_version_from_debs(None) is None
+    assert _kernel_version_from_debs(["/x/linux-headers-6.6.0_amd64.deb"]) is None
+
+
+def test_orchestrate_sets_grub_default_to_own_kernel(tmp_path):
+    image = tmp_path / "linux-image-6.6.0_6.6.0-2_amd64.deb"
+    image.write_bytes(b"img")
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    orchestrate(
+        backend, _guest(), ToolPipeline(), runner,
+        project_root=".", results_dir=str(tmp_path / "out"),
+        kernel_debs=[str(image)], ssh_sleep=lambda _: None,
+    )
+    joined = [" ".join(c) for c in runner.calls]
+    # Der dpkg-Schritt setzt GRUB auf den eigenen Kernel (Version 6.6.0),
+    # sonst bootet das Image seinen hoeheren Standardkernel.
+    grub = [s for s in joined if "grub-set-default" in s]
+    assert len(grub) == 1
+    assert "update-grub" in grub[0] and "6.6.0" in grub[0]
+    # ... und zwar im selben Kommando wie die Installation, vor dem Reboot.
+    assert "dpkg -i" in grub[0]
 
 
 # -- Restore-Schleife ------------------------------------------------------

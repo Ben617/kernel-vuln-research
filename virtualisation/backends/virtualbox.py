@@ -151,15 +151,24 @@ class VirtualBoxBackend(Backend):
 
     def destroy(self, guest: GuestConfig) -> list[CmdResult]:
         # Jeder Schritt ist Best-Effort (VM evtl. schon aus / Medium nicht da).
-        # WICHTIG: erst die Medien loesen, dann --delete -> das Basis-Image
-        # bleibt erhalten (sonst loescht VirtualBox es mit).
         results = [self.runner(poweroff_argv(guest))]
-        results.append(self.runner(detach_disk_argv(guest)))
         if guest.seed_iso:
             results.append(self.runner(detach_seed_argv(guest)))
-        results.append(self.runner(unregister_argv(guest)))
-        # Die Pro-Lauf-Arbeitskopie gezielt entfernen (das Basis-Image wurde
-        # oben geloest und bleibt erhalten).
         if guest.work_disk:
+            # Angehaengt ist eine Wegwerf-Arbeitskopie (nicht das Basis-Image).
+            # Die Platte NICHT vorher loesen: 'unregistervm --delete' entfernt
+            # dann VM, etwaige Snapshots samt Differencing-Disks UND die
+            # Arbeitskopie in einem Rutsch. (Loest man die Platte vorher,
+            # verwaist das Snapshot-Kind und 'closemedium' scheitert spaeter an
+            # "has child media" -> stehengebliebene Medien blockieren den
+            # naechsten Lauf beim 'clonemedium'.)
+            results.append(self.runner(unregister_argv(guest)))
+            # Falls die Arbeitskopie doch als eigenstaendiges Basis-Medium
+            # stehenbleibt: best-effort aus der Registry loesen + Datei weg.
             results.append(self.runner(closemedium_argv(guest.work_disk)))
+        else:
+            # Direkt das Basis-Image angehaengt -> erst loesen, sonst nimmt
+            # '--delete' es mit.
+            results.append(self.runner(detach_disk_argv(guest)))
+            results.append(self.runner(unregister_argv(guest)))
         return results
