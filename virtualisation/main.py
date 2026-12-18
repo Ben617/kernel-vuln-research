@@ -19,11 +19,12 @@ Erkennung auf diesem Host, Letzteres druckt den vollstaendigen Kommandoplan.
 from __future__ import annotations
 
 import argparse
+import os
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
-from virtualisation import ssh
+from virtualisation import cloudinit, ssh
 from virtualisation.backends import get_backend
 from virtualisation.backends.kvm import KvmBackend
 from virtualisation.base import (
@@ -88,6 +89,8 @@ def orchestrate(
     project_root: str,
     results_dir: str,
     keep: bool = False,
+    pubkey_path: str | None = None,
+    dry_run: bool = False,
 ) -> OrchestrationResult:
     """Die komplette Kette fahren. Bricht bei erstem Fehler ab (ausser destroy)."""
     steps: list[CmdResult] = []
@@ -95,6 +98,20 @@ def orchestrate(
     def record(res: CmdResult) -> bool:
         steps.append(res)
         return res.ok
+
+    # 0) cloud-init-Seed bauen (user-data/meta-data -> seed.iso) und am Gast
+    #    hinterlegen. Im Dry-Run werden keine Dateien geschrieben, nur der Plan.
+    seed_iso = str(Path(results_dir) / "seed.iso")
+    ud_path = str(Path(results_dir) / "user-data")
+    md_path = str(Path(results_dir) / "meta-data")
+    pubkey = cloudinit.read_pubkey(pubkey_path)
+    if not dry_run:
+        ud_path, md_path = cloudinit.write_seed_files(
+            results_dir, guest.ssh_user, pubkey, guest.name
+        )
+    if not record(runner(cloudinit.genisoimage_argv(ud_path, md_path, seed_iso))):
+        return OrchestrationResult(backend.name, steps, results_dir, ok=False)
+    guest.seed_iso = seed_iso
 
     # 1) VM anlegen + starten.
     steps += backend.provision(guest)
@@ -121,7 +138,8 @@ def orchestrate(
     ok_run = record(ssh.run_in_guest(guest, runner, remote_setup_script(pipeline)))
 
     # 5) Ergebnisse zurueckholen (auch bei Fehlschlag versuchen).
-    Path(results_dir).mkdir(parents=True, exist_ok=True)
+    if not dry_run:
+        Path(results_dir).mkdir(parents=True, exist_ok=True)
     for sub in ("crashes", "reports"):
         record(ssh.copy_out(guest, runner, f"{pipeline.remote_dir}/{sub}", results_dir))
 
@@ -168,7 +186,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-coverage", action="store_true", help="KCOV-Feedback aus.")
     p.add_argument("--ssh-port", type=int, default=2222)
     p.add_argument("--ssh-user", default="kvr")
-    p.add_argument("--ssh-key", default=None)
+    p.add_argument("--ssh-key", default=None,
+                   help="Privater SSH-Key (Default: ~/.ssh/id_ed25519, falls vorhanden).")
+    p.add_argument("--ssh-pubkey", default=None,
+                   help="Public-Key fuer cloud-init (Default: <ssh-key>.pub).")
     p.add_argument("--remote-dir", default="/opt/kvr")
     p.add_argument("--results", default="vm-results", help="Host-Verzeichnis fuer Ergebnisse.")
     p.add_argument("--project-root", default=".", help="Projektwurzel (Quelle von kvr).")
@@ -206,9 +227,14 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(backend, KvmBackend):
         backend.accelerated = caps["kvm"].accelerated
 
+    # SSH-Key: --ssh-key, sonst der vorhandene ~/.ssh/id_ed25519.
+    default_priv = os.path.expanduser("~/.ssh/id_ed25519")
+    ssh_key = args.ssh_key or (default_priv if os.path.isfile(default_priv) else None)
+    pubkey_path = args.ssh_pubkey or (f"{ssh_key}.pub" if ssh_key else None)
+
     guest = GuestConfig(
         image=args.image, name=args.name, cpus=args.cpus, memory_mb=args.memory,
-        ssh_port=args.ssh_port, ssh_user=args.ssh_user, ssh_key=args.ssh_key,
+        ssh_port=args.ssh_port, ssh_user=args.ssh_user, ssh_key=ssh_key,
     )
     pipeline = ToolPipeline(
         os_name=args.os_name, iterations=args.iterations,
@@ -218,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
     result = orchestrate(
         backend, guest, pipeline, runner,
         project_root=args.project_root, results_dir=args.results, keep=args.keep,
+        pubkey_path=pubkey_path, dry_run=args.dry_run,
     )
 
     if args.dry_run:

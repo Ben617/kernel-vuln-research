@@ -131,6 +131,27 @@ python -m virtualisation.main --backend virtualbox --image disk.vdi --os demo
 > Kernel. Fuer echtes Fuzzing (`--os linux`) ein vom Nutzer bereitgestelltes
 > Gast-Image mit KASAN/KCOV-Kernel + Zieltreiber verwenden – dasselbe Interface.
 
+### Provisionierung per cloud-init
+
+Die Provisionierung (`virtualisation/cloudinit.py`) erzeugt eine NoCloud-Seed-ISO
+(`user-data`/`meta-data`), die den Nutzer anlegt, den SSH-Public-Key hinterlegt
+(Default: `~/.ssh/id_ed25519.pub`) und `python3-venv`/`git` installiert. Die ISO
+wird neben dem Image eingehaengt (bei VirtualBox als DVD, bei QEMU als zweites
+Laufwerk).
+
+> **Image-Anforderung.** cloud-init wird von einem **Cloud-Image** gelesen, nicht
+> von einer netinst-/Installer-ISO. Fuer VirtualBox auf x86_64 ein **amd64**
+> Debian-Cloud-Image nehmen und nach VDI/VMDK wandeln, z.B.:
+>
+> ```bash
+> # genericcloud-Image holen (qcow2) und fuer VirtualBox konvertieren:
+> qemu-img convert -O vmdk debian-13-genericcloud-amd64.qcow2 debian.vmdk
+> python -m virtualisation.main --backend virtualbox --image debian.vmdk --os demo
+> ```
+>
+> Eine netinst-ISO (Installer) braucht stattdessen preseed/autoinstall – das ist
+> hier **nicht** implementiert.
+
 ## Linux-Target
 
 `targets/linux.py` ist real implementiert (Ausfuehrung nur unter Linux, am
@@ -208,12 +229,13 @@ kvr fuzz --os windows --iterations 100000
   Windows gibt es kein KCOV-Pendant, daher ist coverage-gefuehrtes Fuzzing dort
   nur ueber externe Tracer moeglich.
 - Optional: Anbindung bestehender Fuzzer (syzkaller, kAFL) statt Eigenimplementierung.
-- `virtualisation/`: cloud-init-Provisionierung fuer das automatische Aufsetzen
-  eines Gast-Images und Unterstuetzung instrumentierter Images (`--os linux`).
+- `virtualisation/`: Unterstuetzung instrumentierter Gast-Images (`--os linux`)
+  und optional preseed/autoinstall fuer netinst-ISOs (statt Cloud-Image).
 
 Erledigt: `virtualisation/` erkennt die Hypervisoren des Hosts (KVM/VirtualBox/
-VMware/vSphere) und fuehrt `kvr` demo-first in einer VM aus (Provisionierung →
-Transfer → Lauf → Ergebnis-Rueckholung); siehe `python -m virtualisation.main --help`.
+VMware/vSphere), provisioniert per **cloud-init** (NoCloud-Seed-ISO) und fuehrt
+`kvr` demo-first in einer VM aus (Provisionierung → Transfer → Lauf →
+Ergebnis-Rueckholung); siehe `python -m virtualisation.main --help`.
 
 Erledigt: `triage/analyzer.py` dedupliziert ueber **Stack-Hashing** (die obersten
 Funktionssymbole statt der ganzen Ausgabe) und liefert eine `!exploitable`-aehnliche

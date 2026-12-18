@@ -2,26 +2,19 @@
 
 Startet das Basis-Image direkt mit QEMU, NAT-Userspace-Netz mit SSH-Weiterleitung
 (Host ``ssh_port`` -> Gast 22) und – falls vorhanden – KVM-Beschleunigung. Eine
-cloud-init-Seed-ISO (Benutzer + SSH-Key) kann separat mit ``seed_iso_argv``
-gebaut und als zweites Laufwerk angehaengt werden.
+cloud-init-Seed-ISO (Benutzer + SSH-Key, gebaut in ``virtualisation.cloudinit``)
+wird ueber ``guest.seed_iso`` als zweites Laufwerk angehaengt.
 
-Es gibt kein eigenes ``provision`` ausser dem optionalen Seed-ISO-Bau: QEMU legt
-keine persistente VM-Definition an, der Lebenszyklus steckt in ``start``.
+QEMU legt keine persistente VM-Definition an; ``provision`` ist daher leer, der
+Lebenszyklus steckt in ``start``/``destroy``.
 """
 
 from __future__ import annotations
 
 from virtualisation.base import Backend, CmdResult, GuestConfig, Runner, subprocess_runner
 
-# Pfade relativ zum Arbeitsverzeichnis; der Orchestrator legt sie im results-Dir ab.
+# PID-Datei des QEMU-Prozesses (im Arbeitsverzeichnis des Orchestrators).
 PIDFILE = "kvr-qemu.pid"
-SEED_ISO = "seed.iso"
-
-
-def seed_iso_argv(user_data: str, meta_data: str, out: str = SEED_ISO) -> list[str]:
-    """``genisoimage``-Kommandozeile fuer eine cloud-init-Seed-ISO."""
-    return ["genisoimage", "-output", out, "-volid", "cidata",
-            "-joliet", "-rock", user_data, meta_data]
 
 
 def start_argv(guest: GuestConfig, accelerated: bool = True, seed_iso: str | None = None,
@@ -63,7 +56,9 @@ class KvmBackend(Backend):
         return []
 
     def start(self, guest: GuestConfig) -> list[CmdResult]:
-        return self._run_all([start_argv(guest, accelerated=self.accelerated)])
+        return self._run_all([
+            start_argv(guest, accelerated=self.accelerated, seed_iso=guest.seed_iso),
+        ])
 
     def destroy(self, guest: GuestConfig) -> list[CmdResult]:
         return [self.runner(poweroff_argv())]

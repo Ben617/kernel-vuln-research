@@ -11,6 +11,7 @@ from __future__ import annotations
 from virtualisation.base import Backend, CmdResult, GuestConfig
 
 _CTL = "SATA"
+_DVD_CTL = "IDE"
 
 
 def create_argv(guest: GuestConfig) -> list[str]:
@@ -41,6 +42,17 @@ def storageattach_argv(guest: GuestConfig) -> list[str]:
             "--type", "hdd", "--medium", guest.image]
 
 
+def ide_ctl_argv(guest: GuestConfig) -> list[str]:
+    return ["VBoxManage", "storagectl", guest.name, "--name", _DVD_CTL, "--add", "ide"]
+
+
+def attach_seed_argv(guest: GuestConfig, seed_iso: str) -> list[str]:
+    """cloud-init-Seed-ISO als DVD anhaengen (NoCloud-Datasource)."""
+    return ["VBoxManage", "storageattach", guest.name,
+            "--storagectl", _DVD_CTL, "--port", "1", "--device", "0",
+            "--type", "dvddrive", "--medium", seed_iso]
+
+
 def start_argv(guest: GuestConfig) -> list[str]:
     return ["VBoxManage", "startvm", guest.name, "--type", "headless"]
 
@@ -57,13 +69,17 @@ class VirtualBoxBackend(Backend):
     name = "virtualbox"
 
     def provision(self, guest: GuestConfig) -> list[CmdResult]:
-        return self._run_all([
+        argvs = [
             create_argv(guest),
             modify_argv(guest),
             portforward_argv(guest),
             storagectl_argv(guest),
             storageattach_argv(guest),
-        ])
+        ]
+        if guest.seed_iso:
+            # cloud-init-Seed als DVD anhaengen.
+            argvs += [ide_ctl_argv(guest), attach_seed_argv(guest, guest.seed_iso)]
+        return self._run_all(argvs)
 
     def start(self, guest: GuestConfig) -> list[CmdResult]:
         return self._run_all([start_argv(guest)])

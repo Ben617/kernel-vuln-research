@@ -24,6 +24,14 @@ htmlcov/
 config/config.yaml
 *.log
 
+# VM-Orchestrierung: grosse Images und Lauf-Artefakte NIE committen.
+/iso/
+/vm-results/
+*.iso
+*.qcow2
+*.vdi
+*.vmdk
+
 # Editor / OS
 .vscode/
 .idea/

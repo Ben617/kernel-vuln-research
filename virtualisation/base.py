@@ -77,6 +77,8 @@ class GuestConfig:
     ssh_port: int = 2222
     ssh_user: str = "kvr"
     ssh_key: str | None = None      # privater Schluessel fuer passwortloses SSH
+    # cloud-init-Seed-ISO (von der Provisionierung gesetzt), falls genutzt.
+    seed_iso: str | None = None
 
 
 @dataclass
