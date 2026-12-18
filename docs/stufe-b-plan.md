@@ -75,9 +75,14 @@ Laengen-Checks, Magic-Werten und `copy_from_user`-Groessen.
 
 Echte Bugs brauchen lange Laeufe und Parallelitaet:
 
-- [ ] **Parallele VMs**: Der Orchestrator faehrt heute eine VM
-      (`virtualisation/main.py`). Mehrere Gaeste mit geteiltem/zusammengefuehrtem
-      Korpus wuerden den Durchsatz vervielfachen.
+- [x] **Parallele VMs**: `--parallel N` faehrt N Gaeste nebenlaeufig
+      (`orchestrate_parallel`), jeder voellig unabhaengig — eigener Name
+      `<name>-<i>`, SSH-Port `port+i`, Ergebnisordner `vm-<i>` (und damit
+      eigener Klon/Snapshot/Serial-Log). Nach dem Lauf werden Crashes und
+      Korpora in `results_dir/` zusammengefuehrt. Erledigt in
+      `virtualisation/main.py`. (Live-Korpus-Austausch waehrend des Laufs waere
+      der naechste Ausbau; heute wird pro Runde VM-intern und am Ende
+      VM-uebergreifend zusammengefuehrt.)
 - [ ] **KCOV-Filterung pro Subsystem**, damit Coverage-Feedback nicht im
       restlichen Kernel verwaessert.
 - [ ] **Langzeit-Betrieb**: Restore-Schleife (`--restore-rounds`) ist da;
@@ -94,7 +99,8 @@ Echte Bugs brauchen lange Laeufe und Parallelitaet:
    neuen Code — erst damit zeigt sich, wie weit generisches Fuzzing kommt).
 3. ~~**Feld-bewusster Mutator**~~ — erledigt
    ([structured-input.md](structured-input.md)).
-4. **Parallele VMs** (Saeule 3, Code) — Durchsatz, wenn die Qualitaet stimmt.
+4. ~~**Parallele VMs**~~ — erledigt (`--parallel N`, s. Saeule 3).
 
-Punkt 4 ist ein eigenstaendiger Entwicklungsschritt (eigener Branch) und noch
-offen.
+Offen bleiben in Saeule 3 die KCOV-Filterung pro Subsystem und der Langzeit-
+Betrieb (Korpus-Zusammenfuehrung ueber Laeufe, periodisches `kvr minimize`)
+sowie — neu — die statische Ziel-Analyse ([static-analysis-plan.md](static-analysis-plan.md)).

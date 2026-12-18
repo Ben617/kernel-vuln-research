@@ -22,10 +22,12 @@ import argparse
 import json
 import os
 import shlex
+import shutil
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from virtualisation import cloudinit, ssh
@@ -282,8 +284,14 @@ def orchestrate(
     ephemeral_disk: bool = True,
     ssh_sleep: Callable[[float], None] = time.sleep,
     dry_run: bool = False,
+    tarball_path: str | None = None,
 ) -> OrchestrationResult:
-    """Die komplette Kette fahren. Bricht bei erstem Fehler ab (ausser destroy)."""
+    """Die komplette Kette fahren. Bricht bei erstem Fehler ab (ausser destroy).
+
+    ``tarball_path`` (im Parallel-Modus gesetzt): bereits gebautes kvr-Tarball
+    wiederverwenden statt selbst zu packen – mehrere Gaeste teilen denselben
+    Stand und packen nicht gleichzeitig dieselbe Datei.
+    """
     steps: list[CmdResult] = []
 
     def record(res: CmdResult) -> bool:
@@ -385,11 +393,16 @@ def orchestrate(
     if snapshot and restore_rounds <= 0:
         steps += backend.snapshot(guest, "pre-fuzz")
 
-    # 3) kvr in den Gast kopieren.
-    if not record(runner(tar_argv(project_root))):
-        return OrchestrationResult(backend.name, steps, results_dir, ok=False)
+    # 3) kvr in den Gast kopieren. Tarball einmal bauen; im Parallel-Modus wird
+    #    es von aussen vorgebaut und geteilt (tarball_path), damit nicht mehrere
+    #    Threads gleichzeitig dieselbe Datei schreiben.
+    tarball = tarball_path
+    if tarball is None:
+        if not record(runner(tar_argv(project_root))):
+            return OrchestrationResult(backend.name, steps, results_dir, ok=False)
+        tarball = TARBALL
     record(ssh.run_in_guest(guest, runner, f"mkdir -p {shlex.quote(pipeline.remote_dir)}"))
-    record(ssh.copy_in(guest, runner, TARBALL, f"{pipeline.remote_dir}/{TARBALL}"))
+    record(ssh.copy_in(guest, runner, tarball, f"{pipeline.remote_dir}/{TARBALL}"))
 
     # 4) Installieren + fuzzen + triagieren + Report.
     if restore_rounds > 0:
@@ -426,6 +439,106 @@ def orchestrate(
         backend.name, steps, results_dir,
         ok=ok_run or harvested > 0, serial_crashes=harvested,
     )
+
+
+def _merge_results(results_dir: str, parallel: int) -> dict[str, int]:
+    """Crashes und Korpus der Einzel-VMs in ``results_dir`` zusammenfuehren.
+
+    Jede VM schreibt in ``results_dir/vm-<i>/``; hier werden ``crashes`` und
+    ``corpus`` flach nach ``results_dir/`` kopiert (Dateiname mit ``vm<i>-``
+    praefixiert, damit gleichnamige Eintraege verschiedener VMs sich nicht
+    ueberschreiben – .json/.bin eines Crashes behalten so denselben Stamm).
+    Reports bleiben pro VM unter ``vm-<i>/reports``. Gibt die Anzahl
+    zusammengefuehrter Dateien je Kategorie zurueck.
+    """
+    base = Path(results_dir)
+    merged = {"crashes": 0, "corpus": 0}
+    for sub in merged:
+        dest = base / sub
+        for i in range(parallel):
+            src = base / f"vm-{i}" / sub
+            if not src.is_dir():
+                continue
+            dest.mkdir(parents=True, exist_ok=True)
+            for f in sorted(src.iterdir()):
+                if f.is_file():
+                    shutil.copy2(f, dest / f"vm{i}-{f.name}")
+                    merged[sub] += 1
+    return merged
+
+
+def orchestrate_parallel(
+    make_backend: Callable[[Runner], Backend],
+    make_runner: Callable[[], Runner],
+    base_guest: GuestConfig,
+    pipeline: ToolPipeline,
+    parallel: int,
+    project_root: str,
+    results_dir: str,
+    keep: bool = False,
+    pubkey_path: str | None = None,
+    driver_script: str | None = None,
+    kernel_debs: list[str] | None = None,
+    snapshot: bool = False,
+    restore_rounds: int = 0,
+    ephemeral_disk: bool = True,
+    ssh_sleep: Callable[[float], None] = time.sleep,
+    dry_run: bool = False,
+    merge: bool = True,
+) -> list[OrchestrationResult]:
+    """N Gaeste nebenlaeufig fahren, danach Crashes/Korpus zusammenfuehren.
+
+    Durchsatz-Baustein (Saeule 3): mehrere VMs fuzzen parallel, jede voellig
+    unabhaengig (eigener Name ``<name>-<i>``, eigener SSH-Port ``port+i``,
+    eigener Ergebnisordner ``results_dir/vm-<i>`` und damit eigener Klon,
+    Snapshot und Serial-Log). Ein VM-Tod beruehrt die anderen nicht. Am Ende
+    werden die Funde und gewachsenen Korpora in ``results_dir`` vereint.
+
+    ``parallel <= 1`` ist ein einzelner ``orchestrate``-Lauf direkt in
+    ``results_dir`` (kein ``vm-0``-Unterordner) – verhaltensgleich zu frueher.
+    Jeder Gast bekommt einen eigenen ``Runner``/``Backend`` (make_*), damit die
+    Threads keinen Zustand teilen; echte Laeufe nutzen ``subprocess_runner``
+    (blockiert in C -> echte Nebenlaeufigkeit fuer die VM-/SSH-Wartezeiten).
+    """
+    def _run(guest: GuestConfig, out: str, tb: str | None) -> OrchestrationResult:
+        runner = make_runner()
+        return orchestrate(
+            make_backend(runner), guest, pipeline, runner, project_root, out,
+            keep=keep, pubkey_path=pubkey_path, driver_script=driver_script,
+            kernel_debs=kernel_debs, snapshot=snapshot,
+            restore_rounds=restore_rounds, ephemeral_disk=ephemeral_disk,
+            ssh_sleep=ssh_sleep, dry_run=dry_run, tarball_path=tb,
+        )
+
+    if parallel <= 1:
+        return [_run(base_guest, results_dir, None)]
+
+    # Tarball EINMAL bauen (sonst schrieben N Threads gleichzeitig dieselbe
+    # Datei); alle Gaeste kopieren denselben Stand.
+    shared_tarball: str | None = None
+    if not dry_run:
+        tb_res = make_runner()(tar_argv(project_root))
+        if not tb_res.ok:
+            return [OrchestrationResult("parallel", [tb_res], results_dir, ok=False)]
+        shared_tarball = TARBALL
+
+    def run_one(i: int) -> OrchestrationResult:
+        guest = replace(
+            base_guest, name=f"{base_guest.name}-{i}",
+            ssh_port=base_guest.ssh_port + i,
+        )
+        return _run(guest, str(Path(results_dir) / f"vm-{i}"), shared_tarball)
+
+    by_idx: dict[int, OrchestrationResult] = {}
+    with ThreadPoolExecutor(max_workers=parallel) as ex:
+        futs = {ex.submit(run_one, i): i for i in range(parallel)}
+        for fut in as_completed(futs):
+            by_idx[futs[fut]] = fut.result()
+    results = [by_idx[i] for i in range(parallel)]
+
+    if merge and not dry_run:
+        _merge_results(results_dir, parallel)
+    return results
 
 
 # -- CLI -------------------------------------------------------------------
@@ -525,6 +638,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reuse-base-image", action="store_true",
                    help="Basis-Image direkt booten statt pro Lauf zu klonen "
                         "(schneller, aber das Image wird veraendert).")
+    p.add_argument("--parallel", type=int, default=1, metavar="N",
+                   help="N VMs nebenlaeufig fuzzen (je eigener Name/SSH-Port/"
+                        "Ergebnisordner vm-<i>); Crashes+Korpus werden danach "
+                        "zusammengefuehrt. Achtung: N x RAM/CPU auf dem Host.")
     p.add_argument("--detect-only", action="store_true", help="Nur Erkennung zeigen.")
     p.add_argument("--dry-run", action="store_true", help="Kommandoplan zeigen, nichts ausfuehren.")
     return p
@@ -552,11 +669,17 @@ def main(argv: list[str] | None = None) -> int:
             print("Fehler: --image ist erforderlich (ausser bei --dry-run/--detect-only).")
             return 2
 
-    runner: Runner = RecordingRunner() if args.dry_run else subprocess_runner
-    backend = get_backend(backend_name, runner=runner)
-    # KVM: Beschleunigung aus der Erkennung uebernehmen.
-    if isinstance(backend, KvmBackend):
-        backend.accelerated = caps["kvm"].accelerated
+    def build_backend(r: Runner) -> Backend:
+        backend = get_backend(backend_name, runner=r)
+        # KVM: Beschleunigung aus der Erkennung uebernehmen.
+        if isinstance(backend, KvmBackend):
+            backend.accelerated = caps["kvm"].accelerated
+        return backend
+
+    def make_runner() -> Runner:
+        # Jeder (parallele) Gast bekommt einen eigenen Runner: im Dry-Run ein
+        # frischer RecordingRunner, sonst der (zustandslose) subprocess_runner.
+        return RecordingRunner() if args.dry_run else subprocess_runner
 
     # SSH-Key: --ssh-key, sonst der vorhandene ~/.ssh/id_ed25519.
     default_priv = os.path.expanduser("~/.ssh/id_ed25519")
@@ -572,8 +695,8 @@ def main(argv: list[str] | None = None) -> int:
         coverage=not args.no_coverage, remote_dir=args.remote_dir,
     )
 
-    result = orchestrate(
-        backend, guest, pipeline, runner,
+    results = orchestrate_parallel(
+        build_backend, make_runner, guest, pipeline, args.parallel,
         project_root=args.project_root, results_dir=args.results, keep=args.keep,
         pubkey_path=pubkey_path, driver_script=args.driver_setup,
         kernel_debs=args.kernel_deb,
@@ -585,10 +708,22 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dry_run:
         print("[DRY-RUN] Es wurde nichts ausgefuehrt.\n")
-    _print_plan(result)
+    if len(results) == 1:
+        _print_plan(results[0])
+        ok = results[0].ok
+    else:
+        ok = all(r.ok for r in results)
+        for i, r in enumerate(results):
+            print(f"\n===== VM {i} [{'ok' if r.ok else 'FEHLER'}] =====")
+            _print_plan(r)
+        n_ok = sum(1 for r in results if r.ok)
+        n_serial = sum(r.serial_crashes for r in results)
+        print(f"\n== Zusammenfassung: {len(results)} VMs, {n_ok} ok, "
+              f"{n_serial} Serial-Crash(es) gesamt. Crashes/Korpus "
+              f"zusammengefuehrt in {args.results}/ (crashes, corpus).")
     if not args.dry_run:
-        print("\nLauf erfolgreich." if result.ok else "\nLauf mit Fehlern (siehe oben).")
-    return 0 if result.ok or args.dry_run else 1
+        print("\nLauf erfolgreich." if ok else "\nLauf mit Fehlern (siehe oben).")
+    return 0 if ok or args.dry_run else 1
 
 
 if __name__ == "__main__":

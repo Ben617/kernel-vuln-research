@@ -16,8 +16,10 @@ from virtualisation.detect import detect_all, pick_backend
 from virtualisation.main import (
     _harvest_serial_crashes,
     _kernel_version_from_debs,
+    _merge_results,
     main,
     orchestrate,
+    orchestrate_parallel,
     remote_fuzz_script,
     remote_install_script,
     remote_setup_script,
@@ -664,3 +666,83 @@ def test_no_restore_loop_keeps_single_run(tmp_path):
     assert not any("controlvm t poweroff" in s for s in joined if "poweroff" in s and "restore" in s)
     # Kombiniertes Skript: ein Durchlauf mit allen Schritten.
     assert sum(s.count("kvr fuzz") for s in joined) == 1
+
+
+# -- Parallele VMs (Saeule 3) ----------------------------------------------
+def test_orchestrate_parallel_single_has_no_subdir(tmp_path):
+    out = str(tmp_path / "out")
+    results = orchestrate_parallel(
+        lambda r: get_backend("virtualbox", runner=r),
+        RecordingRunner,
+        GuestConfig(image="disk.vdi", name="t", ssh_port=2222),
+        ToolPipeline(), 1,
+        project_root=".", results_dir=out, ssh_sleep=lambda _: None,
+    )
+    assert len(results) == 1 and results[0].ok
+    # parallel<=1 laeuft direkt in results_dir, ohne vm-0-Unterordner.
+    assert not (tmp_path / "out" / "vm-0").exists()
+
+
+def test_orchestrate_parallel_runs_distinct_guests_one_tarball(tmp_path):
+    runners: list[RecordingRunner] = []
+
+    def make_runner() -> RecordingRunner:
+        r = RecordingRunner()
+        runners.append(r)
+        return r
+
+    results = orchestrate_parallel(
+        lambda r: get_backend("virtualbox", runner=r),
+        make_runner,
+        GuestConfig(image="disk.vdi", name="kvr-fuzz", ssh_port=2222),
+        ToolPipeline(), 3,
+        project_root=".", results_dir=str(tmp_path / "out"),
+        ssh_sleep=lambda _: None,
+    )
+    assert len(results) == 3
+    assert all(r.ok for r in results)
+    allcalls = [" ".join(c) for r in runners for c in r.calls]
+    joined = "\n".join(allcalls)
+    # Eigene VM-Namen und SSH-Ports je Gast.
+    for i in range(3):
+        assert f"kvr-fuzz-{i}" in joined
+    for port in ("2222", "2223", "2224"):
+        assert any(port in c for c in allcalls)
+    # Tarball wird GENAU EINMAL gebaut (geteilt), nicht je Gast.
+    assert sum(c.count("tar czf") for c in allcalls) == 1
+    # Je VM ein eigener Ergebnisordner (Seed-Dateien dort).
+    for i in range(3):
+        assert (tmp_path / "out" / f"vm-{i}").is_dir()
+
+
+def test_orchestrate_parallel_dry_run_builds_no_tarball(tmp_path):
+    results = orchestrate_parallel(
+        lambda r: get_backend("virtualbox", runner=r),
+        RecordingRunner,
+        GuestConfig(image="disk.vdi", name="kvr-fuzz", ssh_port=2222),
+        ToolPipeline(), 2,
+        project_root=".", results_dir=str(tmp_path / "out"),
+        dry_run=True, ssh_sleep=lambda _: None,
+    )
+    assert len(results) == 2
+    # Dry-Run schreibt keine Dateien -> keine Zusammenfuehrung, keine Ordner.
+    assert not (tmp_path / "out" / "crashes").exists()
+
+
+def test_merge_results_prefixes_and_counts(tmp_path):
+    out = tmp_path / "out"
+    for i in (0, 1):
+        cdir = out / f"vm-{i}" / "crashes"
+        cdir.mkdir(parents=True)
+        (cdir / "abc.json").write_text("{}", encoding="utf-8")
+        (cdir / "abc.bin").write_bytes(b"x")
+    (out / "vm-0" / "corpus").mkdir(parents=True)
+    (out / "vm-0" / "corpus" / "0001").write_bytes(b"seed")
+    merged = _merge_results(str(out), 2)
+    assert merged["crashes"] == 4  # 2 VMs x (json + bin)
+    assert merged["corpus"] == 1
+    # Praefix haelt gleichnamige Eintraege getrennt, .json/.bin behalten Stamm.
+    assert (out / "crashes" / "vm0-abc.json").exists()
+    assert (out / "crashes" / "vm0-abc.bin").exists()
+    assert (out / "crashes" / "vm1-abc.json").exists()
+    assert (out / "corpus" / "vm0-0001").exists()
