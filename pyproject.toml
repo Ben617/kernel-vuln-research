@@ -54,3 +54,6 @@ warn_redundant_casts = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+# Repo-Wurzel in den Importpfad, damit das Top-Level-Paket `virtualisation`
+# (neben dem src-Layout von kvr) in Tests importierbar ist.
+pythonpath = ["."]

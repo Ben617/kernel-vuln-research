@@ -1,0 +1,24 @@
+# Beispiel-Dictionary fuer kvr (struktur-bewusste Mutation).
+#
+# Ein Token je Zeile. Diese Tokens werden bei der Mutation gezielt in die
+# Eingaben eingestreut – so kommt der Fuzzer durch Eingangspruefungen, an denen
+# rein zufaellige Bytes scheitern. '#' und Leerzeilen werden ignoriert.
+#
+# Format (siehe src/kvr/fuzzing/dictionary.py:parse_token):
+#   0x222003     -> 4-Byte-Little-Endian-Integer (typisch fuer IOCTL-Codes)
+#   "GET "       -> ASCII-Text in Anfuehrungszeichen
+#   deadbeef     -> rohe Hex-Bytes
+#
+# ---- Fuer deinen Treiber: bekannte IOCTL-Codes / Struktur-Magics hier eintragen.
+#      Die Zeilen unten sind nur Platzhalter-Beispiele und sollten ersetzt werden.
+
+# Beispiel: IOCTL-Codes (4-Byte-LE)
+0x00000001
+0x222003
+0x222007
+
+# Beispiel: Struktur-Magic als rohe Hex-Bytes
+deadbeef
+
+# Beispiel: ASCII-Marker
+"CMD "

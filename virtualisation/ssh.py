@@ -1,0 +1,84 @@
+"""SSH-/scp-Kommandobauer – backend-unabhaengig.
+
+Sobald ein Gast per SSH erreichbar ist (bei NAT ueber eine Portweiterleitung auf
+``localhost``), nutzen alle Backends dieselben Operationen: Kommando im Gast
+ausfuehren, Datei hinein- bzw. herauskopieren. Die Funktionen bauen nur die
+Kommandozeilen (rein, testbar); ausgefuehrt werden sie ueber einen ``Runner``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from virtualisation.base import CmdResult, GuestConfig, Runner
+
+# Gemeinsame SSH-Optionen: keine Host-Key-Abfrage (Wegwerf-VM, wechselnde Keys).
+_SSH_OPTS = [
+    "-o", "StrictHostKeyChecking=no",
+    "-o", "UserKnownHostsFile=/dev/null",
+    "-o", "ConnectTimeout=5",
+]
+
+
+def ssh_argv(guest: GuestConfig, remote_cmd: str) -> list[str]:
+    """``ssh``-Kommandozeile, die ``remote_cmd`` im Gast ausfuehrt."""
+    argv = ["ssh", *_SSH_OPTS, "-p", str(guest.ssh_port)]
+    if guest.ssh_key:
+        argv += ["-i", guest.ssh_key]
+    argv += [f"{guest.ssh_user}@{guest.ssh_host}", remote_cmd]
+    return argv
+
+
+def scp_in_argv(guest: GuestConfig, local: str, remote: str) -> list[str]:
+    """``scp``-Kommandozeile Host -> Gast."""
+    argv = ["scp", *_SSH_OPTS, "-P", str(guest.ssh_port)]
+    if guest.ssh_key:
+        argv += ["-i", guest.ssh_key]
+    argv += [local, f"{guest.ssh_user}@{guest.ssh_host}:{remote}"]
+    return argv
+
+
+def scp_out_argv(guest: GuestConfig, remote: str, local: str) -> list[str]:
+    """``scp``-Kommandozeile Gast -> Host (rekursiv, fuer Verzeichnisse)."""
+    argv = ["scp", *_SSH_OPTS, "-r", "-P", str(guest.ssh_port)]
+    if guest.ssh_key:
+        argv += ["-i", guest.ssh_key]
+    argv += [f"{guest.ssh_user}@{guest.ssh_host}:{remote}", local]
+    return argv
+
+
+def wait_for_ssh(
+    guest: GuestConfig,
+    runner: Runner,
+    attempts: int = 30,
+    probe: str = "true",
+) -> bool:
+    """Wiederholt ``ssh ... true`` versuchen, bis der Gast antwortet.
+
+    Liefert True beim ersten Erfolg, sonst False nach ``attempts`` Versuchen.
+    Das Warten zwischen den Versuchen erledigt der Aufrufer bzw. SSHs
+    ``ConnectTimeout`` – hier wird bewusst nicht ``sleep`` aufgerufen, damit die
+    Funktion in Tests ohne Zeitverzug laeuft.
+    """
+    for _ in range(max(1, attempts)):
+        if runner(ssh_argv(guest, probe)).ok:
+            return True
+    return False
+
+
+def run_in_guest(guest: GuestConfig, runner: Runner, remote_cmd: str) -> CmdResult:
+    """Ein Kommando im Gast ausfuehren."""
+    return runner(ssh_argv(guest, remote_cmd))
+
+
+def copy_in(guest: GuestConfig, runner: Runner, local: str, remote: str) -> CmdResult:
+    return runner(scp_in_argv(guest, local, remote))
+
+
+def copy_out(guest: GuestConfig, runner: Runner, remote: str, local: str) -> CmdResult:
+    return runner(scp_out_argv(guest, remote, local))
+
+
+def join(argv: Sequence[str]) -> str:
+    """Kommandozeile fuer Logausgaben lesbar zusammenfuegen."""
+    return " ".join(argv)

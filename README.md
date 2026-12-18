@@ -102,10 +102,34 @@ Fuer echtes Fuzzing gegen einen Treiber in einer VM: siehe
 ## Entwicklung
 
 ```bash
-pytest                # Tests
-ruff check src tests  # Lint (wie in der CI)
-mypy src              # statische Typpruefung
+pytest                              # Tests
+ruff check src tests virtualisation # Lint (wie in der CI)
+mypy src virtualisation             # statische Typpruefung
 ```
+
+## VM-Orchestrierung (`virtualisation/`)
+
+Das Submodul `virtualisation/` erkennt die auf dem Host verfuegbaren
+Hypervisoren (KVM/QEMU, VirtualBox, VMware, vSphere), setzt in einer isolierten
+VM ein Ziel auf, kopiert `kvr` hinein, fuehrt einen Lauf aus und holt
+Crashes/Report zurueck. Pro Hypervisor ein Modul unter `virtualisation/backends/`,
+dazu `detect.py` (Erkennung + Auto-Auswahl) und `main.py` (Orchestrator).
+
+```bash
+# Nur erkennen, welche Backends dieser Host hat:
+python -m virtualisation.main --detect-only
+
+# Kompletten Kommandoplan zeigen, ohne etwas auszufuehren:
+python -m virtualisation.main --image disk.vdi --dry-run
+
+# Echter Lauf (demo-first: braucht keinen Spezialkernel):
+python -m virtualisation.main --backend virtualbox --image disk.vdi --os demo
+```
+
+> **Demo-first.** Der Standardlauf fuzzt im Gast das Demo-Target (`--os demo`)
+> und beweist so die ganze Kette auf einer echten VM ohne instrumentierten
+> Kernel. Fuer echtes Fuzzing (`--os linux`) ein vom Nutzer bereitgestelltes
+> Gast-Image mit KASAN/KCOV-Kernel + Zieltreiber verwenden – dasselbe Interface.
 
 ## Linux-Target
 
@@ -184,6 +208,12 @@ kvr fuzz --os windows --iterations 100000
   Windows gibt es kein KCOV-Pendant, daher ist coverage-gefuehrtes Fuzzing dort
   nur ueber externe Tracer moeglich.
 - Optional: Anbindung bestehender Fuzzer (syzkaller, kAFL) statt Eigenimplementierung.
+- `virtualisation/`: cloud-init-Provisionierung fuer das automatische Aufsetzen
+  eines Gast-Images und Unterstuetzung instrumentierter Images (`--os linux`).
+
+Erledigt: `virtualisation/` erkennt die Hypervisoren des Hosts (KVM/VirtualBox/
+VMware/vSphere) und fuehrt `kvr` demo-first in einer VM aus (Provisionierung →
+Transfer → Lauf → Ergebnis-Rueckholung); siehe `python -m virtualisation.main --help`.
 
 Erledigt: `triage/analyzer.py` dedupliziert ueber **Stack-Hashing** (die obersten
 Funktionssymbole statt der ganzen Ausgabe) und liefert eine `!exploitable`-aehnliche

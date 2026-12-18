@@ -28,7 +28,7 @@ jobs:
       - name: Install
         run: pip install -e ".[dev]"
       - name: ruff
-        run: ruff check src tests
+        run: ruff check src tests virtualisation
 
   test:
     name: Test (${{ matrix.os }}, py${{ matrix.python-version }})
