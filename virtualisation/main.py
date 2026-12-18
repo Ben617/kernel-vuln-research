@@ -21,6 +21,8 @@ from __future__ import annotations
 import argparse
 import os
 import shlex
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -106,6 +108,8 @@ def orchestrate(
     pubkey_path: str | None = None,
     driver_script: str | None = None,
     snapshot: bool = False,
+    ephemeral_disk: bool = True,
+    ssh_sleep: Callable[[float], None] = time.sleep,
     dry_run: bool = False,
 ) -> OrchestrationResult:
     """Die komplette Kette fahren. Bricht bei erstem Fehler ab (ausser destroy)."""
@@ -140,6 +144,11 @@ def orchestrate(
         return OrchestrationResult(backend.name, steps, results_dir, ok=False)
     guest.seed_iso = seed_iso
 
+    # 0b) Pro-Lauf-Arbeitskopie des Images: die VM bootet einen Klon, sodass das
+    #     Basis-Image unveraendert bleibt (cloud-init laeuft jeden Lauf frisch).
+    if ephemeral_disk:
+        guest.work_disk = str(Path(results_dir) / f"{guest.name}-disk.vmdk")
+
     # 1) VM anlegen + starten.
     steps += backend.provision(guest)
     if steps and not steps[-1].ok:
@@ -149,7 +158,7 @@ def orchestrate(
         return OrchestrationResult(backend.name, steps, results_dir, ok=False)
 
     # 2) Auf SSH warten.
-    if not ssh.wait_for_ssh(guest, runner):
+    if not ssh.wait_for_ssh(guest, runner, sleep=ssh_sleep):
         steps.append(CmdResult(["<wait_for_ssh>"], 1, "", "Gast nicht per SSH erreichbar"))
         if not keep:
             steps += backend.destroy(guest)
@@ -230,6 +239,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Shell-Skript, das beim ersten Boot im Gast laeuft (Treiber bauen/laden).")
     p.add_argument("--snapshot", action="store_true",
                    help="Vor dem Fuzzing einen Snapshot 'pre-fuzz' anlegen.")
+    p.add_argument("--reuse-base-image", action="store_true",
+                   help="Basis-Image direkt booten statt pro Lauf zu klonen "
+                        "(schneller, aber das Image wird veraendert).")
     p.add_argument("--detect-only", action="store_true", help="Nur Erkennung zeigen.")
     p.add_argument("--dry-run", action="store_true", help="Kommandoplan zeigen, nichts ausfuehren.")
     return p
@@ -281,7 +293,8 @@ def main(argv: list[str] | None = None) -> int:
         backend, guest, pipeline, runner,
         project_root=args.project_root, results_dir=args.results, keep=args.keep,
         pubkey_path=pubkey_path, driver_script=args.driver_setup,
-        snapshot=args.snapshot, dry_run=args.dry_run,
+        snapshot=args.snapshot, ephemeral_disk=not args.reuse_base_image,
+        dry_run=args.dry_run,
     )
 
     if args.dry_run:

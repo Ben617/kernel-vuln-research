@@ -79,6 +79,11 @@ class GuestConfig:
     ssh_key: str | None = None      # privater Schluessel fuer passwortloses SSH
     # cloud-init-Seed-ISO (von der Provisionierung gesetzt), falls genutzt.
     seed_iso: str | None = None
+    # Pro-Lauf-Arbeitskopie des Basis-Images (von der Provisionierung gesetzt).
+    # Ist sie gesetzt, bootet die VM diesen Klon statt des Basis-Images, sodass
+    # wiederholte Laeufe das Basis-Image nicht veraendern (cloud-init laeuft
+    # dann jedes Mal frisch). None = Basis-Image direkt anhaengen (alt).
+    work_disk: str | None = None
 
 
 @dataclass

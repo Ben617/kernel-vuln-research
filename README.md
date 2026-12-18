@@ -162,8 +162,12 @@ per SSH erreichbar), alle im Code hinterlegt:
 - eine **`network-config`** in der Seed-ISO (DHCP auf `en*`/`eth*`) – sonst
   laesst cloud-init die Schnittstelle `unmanaged` (keine IP, kein Netz).
 
-Beim Aufraeumen loest das Backend erst alle Medien und ruft dann
-`unregistervm --delete`, damit das Basis-Image **nicht mitgeloescht** wird.
+Jeder Lauf bootet eine **Pro-Lauf-Arbeitskopie** des Images (VBox `clonemedium`
+nach `vm-results/<name>-disk.vmdk`); das Basis-Image bleibt unveraendert und
+cloud-init laeuft jedes Mal frisch. Beim Aufraeumen loest das Backend erst alle
+Medien und ruft `unregistervm --delete` (schuetzt das Basis-Image) und entfernt
+dann den Klon per `closemedium --delete`. Mit `--reuse-base-image` wird statt-
+dessen das Basis-Image direkt gebootet (schneller, aber es wird veraendert).
 
 ### Echtes Fuzzing (`--os linux`) + Zieltreiber
 

@@ -8,7 +8,8 @@ Kommandozeilen (rein, testbar); ausgefuehrt werden sie ueber einen ``Runner``.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 
 from virtualisation.base import CmdResult, GuestConfig, Runner
 
@@ -50,19 +51,26 @@ def scp_out_argv(guest: GuestConfig, remote: str, local: str) -> list[str]:
 def wait_for_ssh(
     guest: GuestConfig,
     runner: Runner,
-    attempts: int = 30,
+    attempts: int = 48,
     probe: str = "true",
+    delay: float = 5.0,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> bool:
     """Wiederholt ``ssh ... true`` versuchen, bis der Gast antwortet.
 
     Liefert True beim ersten Erfolg, sonst False nach ``attempts`` Versuchen.
-    Das Warten zwischen den Versuchen erledigt der Aufrufer bzw. SSHs
-    ``ConnectTimeout`` – hier wird bewusst nicht ``sleep`` aufgerufen, damit die
-    Funktion in Tests ohne Zeitverzug laeuft.
+    Zwischen den Versuchen wird ``delay`` Sekunden gewartet – wichtig, weil SSH
+    bei "connection refused" (frueher Boot) sofort zurueckkehrt, sonst waeren
+    alle Versuche in Sekunden verbraucht. Erst-Boots (cloud-init erzeugt
+    Host-Keys/Nutzer, installiert Pakete) brauchen gut eine Minute, daher ein
+    grosszuegiges Budget. ``sleep`` ist injizierbar, damit Tests ohne Zeitverzug
+    laufen (``sleep=lambda _: None``).
     """
-    for _ in range(max(1, attempts)):
+    for i in range(max(1, attempts)):
         if runner(ssh_argv(guest, probe)).ok:
             return True
+        if i < attempts - 1:
+            sleep(delay)
     return False
 
 

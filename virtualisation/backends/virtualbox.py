@@ -46,10 +46,20 @@ def storagectl_argv(guest: GuestConfig) -> list[str]:
             "--name", _CTL, "--add", "virtio-scsi"]
 
 
-def storageattach_argv(guest: GuestConfig) -> list[str]:
+def storageattach_argv(guest: GuestConfig, medium: str | None = None) -> list[str]:
     return ["VBoxManage", "storageattach", guest.name,
             "--storagectl", _CTL, "--port", "0", "--device", "0",
-            "--type", "hdd", "--medium", guest.image]
+            "--type", "hdd", "--medium", medium or guest.image]
+
+
+def clonemedium_argv(src: str, dst: str) -> list[str]:
+    """Basis-Image in eine Pro-Lauf-Arbeitskopie klonen (frische UUID)."""
+    return ["VBoxManage", "clonemedium", "disk", src, dst, "--format", "VMDK"]
+
+
+def closemedium_argv(path: str) -> list[str]:
+    """Ein Medium aus der VBox-Registry loesen und die Datei loeschen."""
+    return ["VBoxManage", "closemedium", "disk", path, "--delete"]
 
 
 def ide_ctl_argv(guest: GuestConfig) -> list[str]:
@@ -98,17 +108,33 @@ class VirtualBoxBackend(Backend):
     name = "virtualbox"
 
     def provision(self, guest: GuestConfig) -> list[CmdResult]:
-        argvs = [
+        results = self._run_all([
             create_argv(guest),
             modify_argv(guest),
             portforward_argv(guest),
             storagectl_argv(guest),
-            storageattach_argv(guest),
-        ]
+        ])
+        if results and not results[-1].ok:
+            return results
+        # Root-Platte: entweder eine Pro-Lauf-Arbeitskopie (Basis bleibt
+        # unberuehrt) oder direkt das Basis-Image.
+        disk = guest.image
+        if guest.work_disk:
+            # Einen evtl. stehengebliebenen Klon best-effort entfernen.
+            self.runner(closemedium_argv(guest.work_disk))
+            results.append(self.runner(clonemedium_argv(guest.image, guest.work_disk)))
+            if not results[-1].ok:
+                return results
+            disk = guest.work_disk
+        results.append(self.runner(storageattach_argv(guest, disk)))
+        if not results[-1].ok:
+            return results
         if guest.seed_iso:
             # cloud-init-Seed als DVD anhaengen.
-            argvs += [ide_ctl_argv(guest), attach_seed_argv(guest, guest.seed_iso)]
-        return self._run_all(argvs)
+            results += self._run_all(
+                [ide_ctl_argv(guest), attach_seed_argv(guest, guest.seed_iso)]
+            )
+        return results
 
     def start(self, guest: GuestConfig) -> list[CmdResult]:
         return self._run_all([start_argv(guest)])
@@ -128,4 +154,8 @@ class VirtualBoxBackend(Backend):
         if guest.seed_iso:
             results.append(self.runner(detach_seed_argv(guest)))
         results.append(self.runner(unregister_argv(guest)))
+        # Die Pro-Lauf-Arbeitskopie gezielt entfernen (das Basis-Image wurde
+        # oben geloest und bleibt erhalten).
+        if guest.work_disk:
+            results.append(self.runner(closemedium_argv(guest.work_disk)))
         return results

@@ -105,6 +105,36 @@ def test_scp_out_is_recursive():
     assert "-r" in ssh.scp_out_argv(_guest(), "/opt/kvr/crashes", "out")
 
 
+def test_wait_for_ssh_retries_with_sleep_until_reachable():
+    # Erst beim 3. Versuch erreichbar; dazwischen wird gewartet (hier gezaehlt).
+    from virtualisation.base import CmdResult
+    calls = {"ssh": 0, "sleep": 0}
+
+    def runner(argv):
+        calls["ssh"] += 1
+        ok = calls["ssh"] >= 3
+        return CmdResult(argv, 0 if ok else 255, "", "")
+
+    got = ssh.wait_for_ssh(
+        _guest(), runner, attempts=5,
+        sleep=lambda _: calls.__setitem__("sleep", calls["sleep"] + 1),
+    )
+    assert got is True
+    assert calls["ssh"] == 3 and calls["sleep"] == 2  # 2x gewartet vor Erfolg
+
+
+def test_wait_for_ssh_gives_up_after_attempts():
+    from virtualisation.base import CmdResult
+    n = {"c": 0}
+
+    def runner(argv):
+        n["c"] += 1
+        return CmdResult(argv, 255, "", "")
+
+    assert ssh.wait_for_ssh(_guest(), runner, attempts=4, sleep=lambda _: None) is False
+    assert n["c"] == 4
+
+
 # -- Remote-Skript ---------------------------------------------------------
 def test_remote_setup_script_demo_with_coverage():
     s = remote_setup_script(ToolPipeline(os_name="demo", iterations=5000, coverage=True))
@@ -174,11 +204,13 @@ def test_orchestrate_fails_when_ssh_unreachable(tmp_path):
     from virtualisation.base import CmdResult
 
     # ssh schlaegt immer fehl -> wait_for_ssh False -> Abbruch.
+    # ssh_sleep als No-op, sonst wuerde der Retry echt warten.
     runner = RecordingRunner(responses={"ssh": CmdResult([], 255, "", "no route")})
     backend = get_backend("kvm", runner=runner)
     result = orchestrate(
         backend, _guest(), ToolPipeline(), runner,
         project_root=".", results_dir=str(tmp_path / "out"),
+        ssh_sleep=lambda _: None,
     )
     assert not result.ok
 
@@ -279,6 +311,42 @@ def test_virtualbox_destroy_detaches_before_delete():
     assert detach < delete
 
 
+def test_virtualbox_clone_builders():
+    assert virtualbox.clonemedium_argv("base.vmdk", "run.vmdk")[:3] == [
+        "VBoxManage", "clonemedium", "disk"]
+    assert "--delete" in virtualbox.closemedium_argv("run.vmdk")
+
+
+def test_provision_clones_work_disk_and_attaches_it():
+    runner = RecordingRunner()
+    g = GuestConfig(image="base.vmdk", name="t", work_disk="run.vmdk")
+    virtualbox.VirtualBoxBackend(runner=runner).provision(g)
+    cmds = runner.calls
+    assert any("clonemedium" in c and "base.vmdk" in c and "run.vmdk" in c for c in cmds)
+    # Angehaengt wird der Klon, nicht das Basis-Image.
+    attach = next(c for c in cmds if "storageattach" in c and "hdd" in c)
+    assert "run.vmdk" in attach and "base.vmdk" not in attach
+
+
+def test_provision_without_work_disk_attaches_base():
+    runner = RecordingRunner()
+    g = GuestConfig(image="base.vmdk", name="t")
+    virtualbox.VirtualBoxBackend(runner=runner).provision(g)
+    assert not any("clonemedium" in c for c in runner.calls)
+    attach = next(c for c in runner.calls if "storageattach" in c and "hdd" in c)
+    assert "base.vmdk" in attach
+
+
+def test_destroy_removes_work_disk_only():
+    runner = RecordingRunner()
+    g = GuestConfig(image="base.vmdk", name="t", work_disk="run.vmdk")
+    virtualbox.VirtualBoxBackend(runner=runner).destroy(g)
+    cmds = runner.calls
+    # Klon wird per closemedium --delete entfernt, Basis-Image nie geloescht.
+    assert any("closemedium" in c and "run.vmdk" in c and "--delete" in c for c in cmds)
+    assert not any("base.vmdk" in c and "--delete" in c for c in cmds)
+
+
 def test_virtualbox_snapshot_builders():
     g = _guest()
     assert virtualbox.snapshot_take_argv(g, "pre-fuzz")[-2:] == ["take", "pre-fuzz"]
@@ -315,6 +383,26 @@ def test_orchestrate_dry_run_writes_no_files(tmp_path):
     )
     assert not out.exists()                     # keine echten Dateien im Dry-Run
     assert any(c[0] == "genisoimage" for c in runner.calls)  # aber im Plan
+
+
+def test_orchestrate_clones_per_run_by_default(tmp_path):
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    orchestrate(
+        backend, _guest(), ToolPipeline(), runner,
+        project_root=".", results_dir=str(tmp_path / "out"),
+    )
+    assert any("clonemedium" in c for c in runner.calls)
+
+
+def test_orchestrate_reuse_base_image_skips_clone(tmp_path):
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    orchestrate(
+        backend, _guest(), ToolPipeline(), runner,
+        project_root=".", results_dir=str(tmp_path / "out"), ephemeral_disk=False,
+    )
+    assert not any("clonemedium" in c for c in runner.calls)
 
 
 def test_orchestrate_takes_snapshot_when_enabled(tmp_path):
