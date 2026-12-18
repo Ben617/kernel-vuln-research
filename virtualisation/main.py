@@ -107,6 +107,7 @@ def orchestrate(
     keep: bool = False,
     pubkey_path: str | None = None,
     driver_script: str | None = None,
+    kernel_deb: str | None = None,
     snapshot: bool = False,
     ephemeral_disk: bool = True,
     ssh_sleep: Callable[[float], None] = time.sleep,
@@ -121,24 +122,14 @@ def orchestrate(
 
     # 0) cloud-init-Seed bauen (user-data/meta-data -> seed.iso) und am Gast
     #    hinterlegen. Im Dry-Run werden keine Dateien geschrieben, nur der Plan.
-    #    Ein Treiber-Setup-Skript wird per write_files/runcmd beim ersten Boot
-    #    ausgefuehrt (z.B. HEVD bauen/laden fuer echtes Fuzzing).
     seed_iso = str(Path(results_dir) / "seed.iso")
     ud_path = str(Path(results_dir) / "user-data")
     md_path = str(Path(results_dir) / "meta-data")
     nc_path = str(Path(results_dir) / "network-config")
     pubkey = cloudinit.read_pubkey(pubkey_path)
-    write_files: list[tuple[str, str]] | None = None
-    runcmd: list[str] | None = None
-    if driver_script and Path(driver_script).is_file():
-        content = Path(driver_script).read_text(encoding="utf-8")
-        remote = "/opt/kvr-driver-setup.sh"
-        write_files = [(remote, content)]
-        runcmd = [f"bash {remote}"]
     if not dry_run:
         ud_path, md_path, nc_path = cloudinit.write_seed_files(
             results_dir, guest.ssh_user, pubkey, guest.name,
-            write_files=write_files, runcmd=runcmd,
         )
     if not record(runner(cloudinit.genisoimage_argv(ud_path, md_path, seed_iso, nc_path))):
         return OrchestrationResult(backend.name, steps, results_dir, ok=False)
@@ -164,7 +155,35 @@ def orchestrate(
             steps += backend.destroy(guest)
         return OrchestrationResult(backend.name, steps, results_dir, ok=False)
 
-    # 2b) Vor dem Fuzzing einen Snapshot anlegen (fuer Restore nach einem Crash).
+    # 2a) Optional: KASAN/KCOV-Kernel installieren und hineinbooten. Der Reboot
+    #     trennt SSH (Ergebnis daher nicht gewertet); danach erneut warten.
+    if kernel_deb:
+        remote_deb = f"/tmp/{Path(kernel_deb).name}"
+        record(ssh.copy_in(guest, runner, kernel_deb, remote_deb))
+        record(ssh.run_in_guest(
+            guest, runner,
+            f"sudo dpkg -i {shlex.quote(remote_deb)} || sudo apt-get -y -f install",
+        ))
+        steps.append(ssh.run_in_guest(guest, runner, "sudo reboot"))
+        ssh_sleep(10)
+        if not ssh.wait_for_ssh(guest, runner, sleep=ssh_sleep):
+            steps.append(CmdResult(
+                ["<wait_for_ssh:post-reboot>"], 1, "",
+                "Gast nach Kernel-Reboot nicht erreichbar",
+            ))
+            if not keep:
+                steps += backend.destroy(guest)
+            return OrchestrationResult(backend.name, steps, results_dir, ok=False)
+
+    # 2b) Optional: Zieltreiber im Gast bauen/laden – auf dem FINALEN Kernel
+    #     (nach einem evtl. Kernel-Reboot), z.B. den verwundbaren kvr_vuln.
+    if driver_script:
+        remote_drv = f"/tmp/{Path(driver_script).name}"
+        record(ssh.copy_in(guest, runner, driver_script, remote_drv))
+        record(ssh.run_in_guest(guest, runner, f"sudo bash {shlex.quote(remote_drv)}"))
+
+    # 2c) Vor dem Fuzzing einen Snapshot anlegen (sauberer Restore-Punkt nach
+    #     einem Crash – inkl. geladenem Treiber).
     if snapshot:
         steps += backend.snapshot(guest, "pre-fuzz")
 
@@ -236,7 +255,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--project-root", default=".", help="Projektwurzel (Quelle von kvr).")
     p.add_argument("--keep", action="store_true", help="VM nach dem Lauf nicht entfernen.")
     p.add_argument("--driver-setup", default=None,
-                   help="Shell-Skript, das beim ersten Boot im Gast laeuft (Treiber bauen/laden).")
+                   help="Shell-Skript, das im Gast (nach evtl. Kernel-Reboot) laeuft, "
+                        "z.B. virtualisation/scripts/setup-vuln-mod.sh.")
+    p.add_argument("--kernel-deb", default=None,
+                   help="KASAN/KCOV-Kernel-.deb; wird im Gast installiert, danach rebootet.")
     p.add_argument("--snapshot", action="store_true",
                    help="Vor dem Fuzzing einen Snapshot 'pre-fuzz' anlegen.")
     p.add_argument("--reuse-base-image", action="store_true",
@@ -293,6 +315,7 @@ def main(argv: list[str] | None = None) -> int:
         backend, guest, pipeline, runner,
         project_root=args.project_root, results_dir=args.results, keep=args.keep,
         pubkey_path=pubkey_path, driver_script=args.driver_setup,
+        kernel_deb=args.kernel_deb,
         snapshot=args.snapshot, ephemeral_disk=not args.reuse_base_image,
         dry_run=args.dry_run,
     )

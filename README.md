@@ -172,9 +172,9 @@ dessen das Basis-Image direkt gebootet (schneller, aber es wird veraendert).
 ### Echtes Fuzzing (`--os linux`) + Zieltreiber
 
 Fuer echtes Fuzzing laeuft `kvr` im Gast unter `sudo` (fuer `/dev/kmsg`/KCOV).
-Ein Treiber-Setup-Skript wird per cloud-init beim ersten Boot ausgefuehrt –
-`virtualisation/scripts/setup-hevd-linux.sh` baut/laedt den Uebungstreiber
-**HEVD** (nur in der VM!):
+Ein Treiber-Setup-Skript (`--driver-setup`) wird per SSH im Gast ausgefuehrt –
+und zwar **nach** einem evtl. Kernel-Reboot (`--kernel-deb`, s.u.), damit das
+Modul gegen den tatsaechlich laufenden Kernel gebaut wird. Beispiel mit HEVD:
 
 ```bash
 python -m virtualisation.main --backend virtualbox --image debian.vmdk \
@@ -185,11 +185,42 @@ python -m virtualisation.main --backend virtualbox --image debian.vmdk \
 nach einem Crash). Danach `config.yaml` → `target.linux.device` auf den
 Geraeteknoten des Treibers zeigen lassen.
 
-> **KASAN/KCOV noetig.** Zuverlaessige Bug-Erkennung (KASAN) und
-> coverage-gefuehrtes Fuzzing (KCOV) brauchen einen **eigens gebauten Kernel**
-> mit `CONFIG_KASAN=y`/`CONFIG_KCOV=y` im Gast-Image. Ein Standard-Cloud-Kernel
-> hat beides nicht – dann gibt es nur Oops/Panic-Erkennung ueber `/dev/kmsg` und
-> keine Coverage. Dieser Kernel-Bau ist bewusst nicht automatisiert.
+### Runbook: echtes KASAN/KCOV-Fuzzing
+
+Zuverlaessige Bug-Erkennung (KASAN) und coverage-gefuehrtes Fuzzing (KCOV)
+brauchen einen **eigens gebauten Kernel** mit `CONFIG_KASAN=y`/`CONFIG_KCOV=y`.
+Ein Standard-Cloud-Kernel hat beides nicht – dann gibt es nur Oops/Panic-
+Erkennung ueber `/dev/kmsg` und keine Coverage. Ablauf:
+
+1. **KASAN/KCOV-Kernel bauen** (auf einem starken Build-Host, dauert ~1-3 h;
+   das Fragment `virtualisation/scripts/kasan-kcov.config` listet die Optionen):
+
+   ```bash
+   git clone --depth 1 -b v6.6 \
+     https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git linux-src
+   virtualisation/scripts/build-kasan-kernel.sh linux-src   # -> kernel-out/*.deb
+   ```
+
+2. **Kernel provisionieren + verwundbaren Uebungstreiber laden.** Der
+   Orchestrator spielt das `.deb` in den Gast, rebootet hinein und baut dann
+   `kvr_vuln` (winziger, absichtlich verwundbarer Treiber -> `/dev/kvr-vuln`,
+   zuverlaessiges KASAN-Ziel) gegen den neuen Kernel:
+
+   ```bash
+   python -m virtualisation.main --backend virtualbox --image debian.vmdk \
+     --os linux \
+     --kernel-deb kernel-out/linux-image-6.6.0-kasan_*.deb \
+     --driver-setup virtualisation/scripts/setup-vuln-mod.sh --snapshot
+   ```
+
+3. **Config waehlen.** `config/config.linux-vuln.example.yaml` zeigt bereits auf
+   `/dev/kvr-vuln` mit den ioctls `0x4b01` (slab-out-of-bounds Write) und
+   `0x4b02` (use-after-free) und aktiviert KCOV-Coverage. Der Lauf findet die
+   Bugs, das Bewertungsmodul klassifiziert sie (Grund/Art/Fehlereingabe), der
+   Report bekommt den Abschnitt „Klassifizierung".
+
+> Der Uebungstreiber ist **absichtlich verwundbar** – ausschliesslich in einer
+> isolierten Wegwerf-VM laden, nie auf einem produktiven oder gar dem Host-Kernel.
 
 ## Linux-Target
 
@@ -282,3 +313,19 @@ Erledigt: `triage/analyzer.py` dedupliziert ueber **Stack-Hashing** (die oberste
 Funktionssymbole statt der ganzen Ausgabe) und liefert eine `!exploitable`-aehnliche
 **Exploitability-Einstufung** (EXPLOITABLE / PROBABLY_EXPLOITABLE /
 PROBABLY_NOT_EXPLOITABLE / UNKNOWN), die in Triage-Tabelle und Report erscheint.
+
+Erledigt: `triage/classifier.py` ist das **Bewertungsmodul** – es stuft jeden
+Crash mehrachsig ein:
+
+- **Grund** (Bug-Klasse): `use-after-free`, `slab-/global-/stack-out-of-bounds`,
+  `double-free`, `null-ptr-deref`, `general-protection-fault`, `kernel-bug`,
+  `hung-task`/`soft-lockup`/`rcu-stall`, `undefined-behavior` (UBSAN) u.a.
+- **Art**: Mechanismus (`sanitizer-report` | `kernel-assertion` | `cpu-exception`
+  | `hang`), Zugriff (`read`/`write`/`exec`) + Groesse, Speicherregion
+  (`slab`/`stack`/`global`/`null-page`), fehlerverursachende Funktion.
+- **Fehlereingabe**: Groesse, Shannon-Entropie, Anteil druckbarer Bytes,
+  laengster Byte-Run, 4-Byte-Selektor, Heuristik „strukturiert".
+
+Die Bewertung haengt an jedem Crash (`analyze()`), erscheint im Report unter
+„Klassifizierung" und in der `kvr triage`-Tabelle (Spalten Grund/Art);
+`kvr triage --json` exportiert alles maschinenlesbar.

@@ -415,15 +415,33 @@ def test_orchestrate_takes_snapshot_when_enabled(tmp_path):
     assert any("snapshot" in c and "pre-fuzz" in c for c in runner.calls)
 
 
-def test_orchestrate_injects_driver_script(tmp_path):
-    script = tmp_path / "drv.sh"
+def test_orchestrate_runs_driver_script_remotely(tmp_path):
+    # Treiber-Setup laeuft jetzt per SSH im Gast (nach evtl. Kernel-Reboot),
+    # nicht mehr per cloud-init -> baut gegen den finalen Kernel.
+    script = tmp_path / "setup-vuln-mod.sh"
     script.write_text("echo build-driver\n", encoding="utf-8")
-    out = tmp_path / "out"
     runner = RecordingRunner()
     backend = get_backend("virtualbox", runner=runner)
     orchestrate(
         backend, _guest(), ToolPipeline(), runner,
-        project_root=".", results_dir=str(out), driver_script=str(script),
+        project_root=".", results_dir=str(tmp_path / "out"), driver_script=str(script),
     )
-    ud = (out / "user-data").read_text(encoding="utf-8")
-    assert "runcmd:" in ud and "/opt/kvr-driver-setup.sh" in ud
+    joined = [" ".join(c) for c in runner.calls]
+    assert any("scp" in s and "setup-vuln-mod.sh" in s for s in joined)   # hochgeladen
+    assert any("bash" in s and "setup-vuln-mod.sh" in s for s in joined)  # ausgefuehrt
+
+
+def test_orchestrate_installs_kernel_deb_and_reboots(tmp_path):
+    deb = tmp_path / "linux-image-6.6-kasan.deb"
+    deb.write_bytes(b"fake-deb")
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    orchestrate(
+        backend, _guest(), ToolPipeline(), runner,
+        project_root=".", results_dir=str(tmp_path / "out"),
+        kernel_deb=str(deb), ssh_sleep=lambda _: None,
+    )
+    joined = [" ".join(c) for c in runner.calls]
+    assert any("scp" in s and "linux-image-6.6-kasan.deb" in s for s in joined)
+    assert any("dpkg -i" in s for s in joined)
+    assert any("reboot" in s for s in joined)
