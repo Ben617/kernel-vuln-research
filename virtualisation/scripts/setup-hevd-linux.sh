@@ -27,7 +27,19 @@ set -eux
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y build-essential git "linux-headers-$(uname -r)"
+apt-get install -y build-essential git
+
+# Kernel-Header fuer den Modul-Build. Bei einem selbstgebauten KASAN-Kernel sind
+# sie bereits per .deb installiert (/lib/modules/$(uname -r)/build existiert dann)
+# und NICHT im Repo zu finden -> nur holen, wenn sie fehlen.
+if [ ! -d "/lib/modules/$(uname -r)/build" ]; then
+    apt-get install -y "linux-headers-$(uname -r)" || {
+        echo "Keine passenden linux-headers-$(uname -r) im Repo gefunden." >&2
+        echo "Bei eigenem Kernel das linux-headers-.deb mitinstallieren, z.B." >&2
+        echo "  --kernel-deb <image>.deb --kernel-deb <headers>.deb" >&2
+        exit 1
+    }
+fi
 
 cd /opt
 if [ ! -d HEVD ]; then

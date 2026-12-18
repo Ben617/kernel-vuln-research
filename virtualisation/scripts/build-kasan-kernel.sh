@@ -57,7 +57,10 @@ mv -v ../linux-image-*.deb "$OUT"/ 2>/dev/null || true
 mv -v ../linux-headers-*.deb "$OUT"/ 2>/dev/null || true
 
 echo "[*] Fertig. Pakete in: $OUT"
-echo "    Provisionieren z.B. mit:"
+echo "    Provisionieren z.B. mit (Image UND Header installieren – Header werden"
+echo "    fuer Out-of-tree-Module wie HEVD gebraucht):"
 echo "    python -m virtualisation.main --backend virtualbox --image debian.vmdk \\"
-echo "      --os linux --kernel-deb $OUT/linux-image-*.deb \\"
+echo "      --os linux \\"
+echo "      --kernel-deb $OUT/linux-image-*.deb \\"
+echo "      --kernel-deb $OUT/linux-headers-*.deb \\"
 echo "      --driver-setup virtualisation/scripts/setup-vuln-mod.sh --snapshot"

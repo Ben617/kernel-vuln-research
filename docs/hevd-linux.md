@@ -73,9 +73,14 @@ Die Linux-`.c` dispatcht nur vier Codes (`_IOWR('h', NR, struct hevd_io)`,
    python -m virtualisation.main --os linux \
      --image <vm> --ssh-key <key> \
      --kernel-deb kernel-out/linux-image-*-kasan_*.deb \
+     --kernel-deb kernel-out/linux-headers-*-kasan_*.deb \
      --driver-setup virtualisation/scripts/setup-hevd-linux.sh \
      --restore-rounds 50
    ```
+
+   Wichtig: **beide** `.deb` (Image **und** Header) uebergeben – der HEVD-Build im
+   Gast baut gegen den KASAN-Kernel und braucht dessen Header. Das Setup-Skript
+   bricht sonst mit einem Hinweis ab.
 
 5. **Auswerten**:
 

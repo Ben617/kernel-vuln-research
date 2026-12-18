@@ -447,12 +447,35 @@ def test_orchestrate_installs_kernel_deb_and_reboots(tmp_path):
     orchestrate(
         backend, _guest(), ToolPipeline(), runner,
         project_root=".", results_dir=str(tmp_path / "out"),
-        kernel_deb=str(deb), ssh_sleep=lambda _: None,
+        kernel_debs=[str(deb)], ssh_sleep=lambda _: None,
     )
     joined = [" ".join(c) for c in runner.calls]
     assert any("scp" in s and "linux-image-6.6-kasan.deb" in s for s in joined)
     assert any("dpkg -i" in s for s in joined)
     assert any("reboot" in s for s in joined)
+
+
+def test_orchestrate_installs_multiple_kernel_debs_in_one_dpkg(tmp_path):
+    image = tmp_path / "linux-image-6.6-kasan.deb"
+    headers = tmp_path / "linux-headers-6.6-kasan.deb"
+    image.write_bytes(b"img")
+    headers.write_bytes(b"hdr")
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    orchestrate(
+        backend, _guest(), ToolPipeline(), runner,
+        project_root=".", results_dir=str(tmp_path / "out"),
+        kernel_debs=[str(image), str(headers)], ssh_sleep=lambda _: None,
+    )
+    joined = [" ".join(c) for c in runner.calls]
+    # Beide .deb werden kopiert ...
+    assert any("scp" in s and "linux-image-6.6-kasan.deb" in s for s in joined)
+    assert any("scp" in s and "linux-headers-6.6-kasan.deb" in s for s in joined)
+    # ... und in EINEM dpkg-Aufruf installiert (Header fuer den HEVD-Build).
+    dpkg = [s for s in joined if "dpkg -i" in s]
+    assert len(dpkg) == 1
+    assert "linux-image-6.6-kasan.deb" in dpkg[0] and "linux-headers-6.6-kasan.deb" in dpkg[0]
+    assert sum(1 for s in joined if "reboot" in s) == 1
 
 
 # -- Restore-Schleife ------------------------------------------------------

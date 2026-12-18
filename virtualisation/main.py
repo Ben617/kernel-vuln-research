@@ -177,7 +177,7 @@ def orchestrate(
     keep: bool = False,
     pubkey_path: str | None = None,
     driver_script: str | None = None,
-    kernel_deb: str | None = None,
+    kernel_debs: list[str] | None = None,
     snapshot: bool = False,
     restore_rounds: int = 0,
     ephemeral_disk: bool = True,
@@ -226,14 +226,20 @@ def orchestrate(
             steps += backend.destroy(guest)
         return OrchestrationResult(backend.name, steps, results_dir, ok=False)
 
-    # 2a) Optional: KASAN/KCOV-Kernel installieren und hineinbooten. Der Reboot
-    #     trennt SSH (Ergebnis daher nicht gewertet); danach erneut warten.
-    if kernel_deb:
-        remote_deb = f"/tmp/{Path(kernel_deb).name}"
-        record(ssh.copy_in(guest, runner, kernel_deb, remote_deb))
+    # 2a) Optional: KASAN/KCOV-Kernel installieren und hineinbooten. Mehrere
+    #     .deb sind erlaubt (z.B. linux-image + linux-headers – Letztere werden
+    #     fuer den Bau von Out-of-tree-Modulen wie HEVD im Gast gebraucht). Der
+    #     Reboot trennt SSH (Ergebnis daher nicht gewertet); danach erneut warten.
+    if kernel_debs:
+        remote_debs: list[str] = []
+        for deb in kernel_debs:
+            remote_deb = f"/tmp/{Path(deb).name}"
+            remote_debs.append(remote_deb)
+            record(ssh.copy_in(guest, runner, deb, remote_deb))
+        quoted = " ".join(shlex.quote(d) for d in remote_debs)
         record(ssh.run_in_guest(
             guest, runner,
-            f"sudo dpkg -i {shlex.quote(remote_deb)} || sudo apt-get -y -f install",
+            f"sudo dpkg -i {quoted} || sudo apt-get -y -f install",
         ))
         steps.append(ssh.run_in_guest(guest, runner, "sudo reboot"))
         ssh_sleep(10)
@@ -343,8 +349,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--driver-setup", default=None,
                    help="Shell-Skript, das im Gast (nach evtl. Kernel-Reboot) laeuft, "
                         "z.B. virtualisation/scripts/setup-vuln-mod.sh.")
-    p.add_argument("--kernel-deb", default=None,
-                   help="KASAN/KCOV-Kernel-.deb; wird im Gast installiert, danach rebootet.")
+    p.add_argument("--kernel-deb", action="append", default=None, dest="kernel_deb",
+                   metavar="DEB",
+                   help="KASAN/KCOV-Kernel-.deb; wird im Gast installiert, danach rebootet. "
+                        "Mehrfach angeben fuer Image + Header (Header noetig fuer HEVD-Build).")
     p.add_argument("--snapshot", action="store_true",
                    help="Vor dem Fuzzing einen Snapshot 'pre-fuzz' anlegen.")
     p.add_argument("--restore-rounds", type=int, default=0, metavar="N",
@@ -404,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
         backend, guest, pipeline, runner,
         project_root=args.project_root, results_dir=args.results, keep=args.keep,
         pubkey_path=pubkey_path, driver_script=args.driver_setup,
-        kernel_deb=args.kernel_deb,
+        kernel_debs=args.kernel_deb,
         snapshot=args.snapshot or args.restore_rounds > 0,
         restore_rounds=args.restore_rounds,
         ephemeral_disk=not args.reuse_base_image,
