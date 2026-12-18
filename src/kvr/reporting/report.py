@@ -21,6 +21,9 @@ _TEMPLATE = """# Vulnerability Report – {crash_id}
 - **Exploitability (Heuristik):** {exploitability}
 - **Dedup-Hash:** `{dedup}`
 
+## Klassifizierung
+{classification}
+
 ## Engagement / Autorisierung
 - **Programm:** {eng_name}
 - **Autorisierung:** {eng_auth}
@@ -54,6 +57,32 @@ genannten, autorisierten Scopes erzeugt.
 """
 
 
+def _render_classification(crash: Crash) -> str:
+    """Den Bewertungsblock (Grund/Art/Fehlereingabe) als Markdown bauen."""
+    a = crash.assessment
+    if a is None:
+        return "- (nicht bewertet)"
+    lines = [
+        f"- **Grund (Bug-Klasse):** {a.cause}",
+        f"- **Art (Mechanismus):** {a.mechanism}",
+        f"- **Zugriff:** {a.access}"
+        + (f", Groesse {a.access_size} B" if a.access_size is not None else ""),
+        f"- **Speicherregion:** {a.region}",
+        f"- **Fehlerfunktion:** {a.fault_function or 'n/a'}",
+        f"- **Konfidenz:** {a.confidence}",
+    ]
+    ip = a.input_profile
+    if ip is not None:
+        sel = f"0x{ip.selector:08x}" if ip.selector is not None else "n/a"
+        lines.append(
+            f"- **Fehlereingabe:** {ip.size} B, "
+            f"{'strukturiert' if ip.looks_structured else 'zufaellig'} "
+            f"(Entropie {ip.entropy} Bit/Byte, druckbar {int(ip.printable_ratio * 100)}%, "
+            f"laengster Run {ip.max_run}, Selektor {sel})"
+        )
+    return "\n".join(lines)
+
+
 def render_report(crash: Crash, engagement: EngagementConfig) -> str:
     """Markdown-Report als String erzeugen."""
     if crash.artifacts:
@@ -62,6 +91,7 @@ def render_report(crash: Crash, engagement: EngagementConfig) -> str:
         artifacts = "- (keine)"
 
     return _TEMPLATE.format(
+        classification=_render_classification(crash),
         crash_id=crash.id,
         date=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         os=crash.os,

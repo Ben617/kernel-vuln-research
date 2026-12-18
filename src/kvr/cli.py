@@ -97,6 +97,9 @@ def fuzz(
 @app.command()
 def triage(
     min_severity: str | None = typer.Option(None, help="low|medium|high|critical."),
+    as_json: bool = typer.Option(
+        False, "--json", help="Ergebnis als JSON ausgeben (inkl. Bewertung)."
+    ),
     config_path: Path | None = typer.Option(None, "--config", "-c"),
 ) -> None:
     """Gespeicherte Crashes analysieren, deduplizieren und einstufen."""
@@ -108,6 +111,24 @@ def triage(
         min_severity=min_severity or tri.min_severity,
     )
 
+    if as_json:
+        import json
+
+        payload = [
+            {
+                "id": c.id,
+                "os": c.os,
+                "target": c.target,
+                "severity": c.severity,
+                "exploitability": c.exploitability,
+                "dedup_hash": c.dedup_hash,
+                "assessment": c.assessment.to_dict() if c.assessment else None,
+            }
+            for c in crashes
+        ]
+        console.print_json(json.dumps(payload))
+        return
+
     if not crashes:
         console.print("[yellow]Keine passenden Crashes gefunden.[/]")
         raise typer.Exit()
@@ -116,10 +137,14 @@ def triage(
     table.add_column("ID", style="cyan")
     table.add_column("OS")
     table.add_column("Severity", style="magenta")
-    table.add_column("Exploitability", style="yellow")
+    table.add_column("Exploit", style="yellow")
+    table.add_column("Grund", style="red")
+    table.add_column("Art")
     table.add_column("Dedup-Hash")
     for c in crashes:
-        table.add_row(c.id, c.os, c.severity, c.exploitability, c.dedup_hash)
+        cause = c.assessment.cause if c.assessment else "-"
+        mech = c.assessment.mechanism if c.assessment else "-"
+        table.add_row(c.id, c.os, c.severity, c.exploitability, cause, mech, c.dedup_hash)
     console.print(table)
 
 

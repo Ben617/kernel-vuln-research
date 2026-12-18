@@ -113,10 +113,18 @@ def _signature(crash: Crash) -> str:
 
 
 def analyze(crash: Crash) -> Crash:
-    """Einen einzelnen Crash einstufen (severity + exploitability + dedup_hash)."""
+    """Einen einzelnen Crash einstufen (severity + exploitability + dedup_hash).
+
+    Haengt zusaetzlich die mehrachsige Bewertung (Grund/Art/Fehlereingabe) des
+    ``classifier``-Moduls an. Der Import ist lazy, um einen Zirkelbezug zu
+    vermeiden (classifier nutzt ``extract_frames`` aus diesem Modul).
+    """
+    from kvr.triage import classifier
+
     crash.severity = classify_severity(crash.output)
     crash.exploitability = classify_exploitability(crash.output)
     crash.dedup_hash = hashlib.sha1(_signature(crash).encode()).hexdigest()[:16]
+    crash.assessment = classifier.classify(crash)
     return crash
 
 

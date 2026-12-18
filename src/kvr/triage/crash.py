@@ -5,6 +5,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from kvr.triage.classifier import Assessment
 
 
 @dataclass
@@ -22,6 +26,8 @@ class Crash:
     severity: str = "unknown"
     exploitability: str = "UNKNOWN"
     dedup_hash: str = ""
+    # vom Bewertungsmodul (classifier) gesetzt: Grund/Art/Fehlereingabe.
+    assessment: Assessment | None = None
 
     @classmethod
     def from_meta_file(cls, meta_path: Path) -> Crash:
