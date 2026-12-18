@@ -25,9 +25,9 @@ Beispiel:
   # Quellen holen (eine stabile Version waehlen):
   git clone --depth 1 -b v6.6 \\
     https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git linux-src
-  # Build-Abhaengigkeiten (Debian/Ubuntu):
+  # Build-Abhaengigkeiten (Debian/Ubuntu); debhelper+rsync sind fuer bindeb-pkg noetig:
   sudo apt-get install -y build-essential bc bison flex libelf-dev libssl-dev \\
-    dwarves kmod cpio fakeroot
+    dwarves kmod cpio fakeroot debhelper rsync
   $0 linux-src
 MSG
     exit 2
