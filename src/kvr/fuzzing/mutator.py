@@ -11,21 +11,28 @@ from __future__ import annotations
 import random
 
 from kvr.fuzzing.dictionary import Dictionary, int_tokens
+from kvr.fuzzing.structure import FieldLayout
 
 
 class Mutator:
-    """Mutator mit deterministischem Seed und optionalem Dictionary."""
+    """Mutator mit deterministischem Seed und optionalem Dictionary.
+
+    Ist ein ``structure``-Layout gesetzt, wird ueberwiegend feldbewusst mutiert
+    (siehe ``kvr.fuzzing.structure``); sonst rein generisch byte-orientiert.
+    """
 
     def __init__(
         self,
         seed: int = 0,
         max_size: int = 4096,
         dictionary: Dictionary | None = None,
+        structure: FieldLayout | None = None,
     ) -> None:
         # seed=0 -> zufaellig, sonst reproduzierbar.
         self.rng = random.Random(seed or None)
         self.max_size = max_size
         self.dictionary = dictionary or Dictionary()
+        self.structure = structure
         # Interessante Integer-Tokens je Breite vorberechnen.
         self._int_tokens = {w: int_tokens(w) for w in (1, 2, 4, 8)}
 
@@ -33,6 +40,15 @@ class Mutator:
         """Eine zufaellige Mutationsstrategie auf `data` anwenden."""
         if not data:
             return self.random_bytes()
+        # Mit Layout ueberwiegend feldbewusst, gelegentlich generisch (Robustheit).
+        if self.structure is not None and self.rng.random() < 0.8:
+            return self.structure.mutate(
+                data,
+                self.rng,
+                int_tokens=self._int_tokens,
+                dictionary_tokens=self.dictionary.tokens,
+                max_size=self.max_size,
+            )
         strategies = [
             self._bit_flip,
             self._byte_set,

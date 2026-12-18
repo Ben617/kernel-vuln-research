@@ -110,6 +110,27 @@ class TargetConfig(BaseModel):
     windows: WindowsTargetConfig = Field(default_factory=WindowsTargetConfig)
 
 
+class FieldSpec(BaseModel):
+    """Ein Feld eines optionalen Eingabe-Layouts (fuer feldbewusste Mutation).
+
+    Mit einem Layout zerlegt der Mutator die Eingabe in typisierte Felder und
+    mutiert gezielt einzelne Felder, statt nur Bytes zu kippen. So bleiben z.B.
+    Laengenfelder konsistent und Integer-Felder bekommen sinnvolle Grenzwerte.
+    """
+
+    # type:
+    #   u8/u16/u32/u64 = Integer-Feld fester Breite (little-endian)
+    #   len            = Integer-Feld, dessen Wert die Laenge des bytes-Feldes
+    #                    'of' abbildet (Breite = width); wird konsistent gehalten
+    #   bytes          = Blob; feste Groesse 'size' ODER variabel (size=None,
+    #                    genau ein solches Feld je Layout erlaubt)
+    type: Literal["u8", "u16", "u32", "u64", "len", "bytes"]
+    name: str | None = None
+    size: int | None = None  # nur bytes: feste Groesse; None = variables Feld
+    of: str | None = None  # nur len: Name des gemessenen bytes-Feldes
+    width: Literal[1, 2, 4, 8] = 4  # nur len: Byte-Breite des Laengenfeldes
+
+
 class FuzzingConfig(BaseModel):
     seed: int = 0
     iterations: int = 10_000
@@ -121,6 +142,19 @@ class FuzzingConfig(BaseModel):
     kcov_size: int = 64 << 10  # Anzahl PC-Eintraege im KCOV-Puffer
     # Optionale Dictionary-Datei (ein Token je Zeile) fuer struktur-bewusste Mutation.
     dict_path: str | None = None
+    # Optionales Eingabe-Layout fuer feldbewusste Mutation. Leer = generische
+    # Byte-Mutation (wie bisher).
+    structure: list[FieldSpec] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_structure(self) -> FuzzingConfig:
+        if self.structure:
+            from kvr.fuzzing.structure import FieldLayout
+
+            # Baut das Layout einmal -> validiert Feldtypen, Namen und
+            # len/of-Referenzen frueh (wirft ValueError bei Fehlern).
+            FieldLayout.from_specs(self.structure)
+        return self
 
 
 class TriageConfig(BaseModel):

@@ -62,11 +62,14 @@ Laengen-Checks, Magic-Werten und `copy_from_user`-Groessen.
 - [ ] **Seed-Korpus** aus gueltigen ioctl-Argumenten je Ziel (legitime Aufrufe
       aufzeichnen oder von Hand bauen) nach `corpus/` legen — die Engine laedt
       den Korpus beim Start (`corpus.load_entries`).
-- [ ] **Struktur-/Grammatik-Mutator**: ein optionaler, feld-bewusster Mutator,
-      der Struct-Layouts kennt (Laengenfelder konsistent halten, Pointer-/
-      Handle-Felder gesondert behandeln). Heute ist der Mutator generisch
-      byte-orientiert (`src/kvr/fuzzing/mutator.py`). Das ist die groesste
-      inhaltliche Erweiterung und sinnvoll als eigener Arbeitsschritt.
+- [x] **Feld-bewusster Mutator**: ein optionales Eingabe-Layout
+      (`fuzzing.structure`) zerlegt die Eingabe in typisierte Felder (Integer,
+      Laengenfelder konsistent, variables Bytes-Feld) und mutiert gezielt einzelne
+      Felder. Erledigt in `src/kvr/fuzzing/structure.py`; Doku:
+      [structured-input.md](structured-input.md).
+- [ ] **Echte Grammatik / abhaengige Felder**: verkettete Objekte, pro-ioctl-
+      Layouts, gueltige Handle-/Pointer-Felder. Aufbauend auf dem Feld-Layout der
+      naechste Ausbau.
 
 ## Saeule 3 — Durchsatz & Skalierung (Framework-Erweiterung)
 
@@ -89,10 +92,9 @@ Echte Bugs brauchen lange Laeufe und Parallelitaet:
    ioctl-Modus ([hevd-linux.md](hevd-linux.md)).
 2. **Seed-Korpus + Dictionary** fuer dieses Ziel aufbauen (Saeule 2, ohne
    neuen Code — erst damit zeigt sich, wie weit generisches Fuzzing kommt).
-3. **Struktur-bewusster Mutator** (Saeule 2, Code) — die inhaltlich groesste
-   Erweiterung, eigener Arbeitsschritt/Branch.
+3. ~~**Feld-bewusster Mutator**~~ — erledigt
+   ([structured-input.md](structured-input.md)).
 4. **Parallele VMs** (Saeule 3, Code) — Durchsatz, wenn die Qualitaet stimmt.
 
-Die Punkte 3 und 4 sind jeweils eigenstaendige Entwicklungsschritte und am
-besten in eigenen Branches umzusetzen. Dieses Dokument ist die Vorbereitung;
-die Umsetzung von 3/4 ist bewusst noch nicht erfolgt.
+Punkt 4 ist ein eigenstaendiger Entwicklungsschritt (eigener Branch) und noch
+offen.

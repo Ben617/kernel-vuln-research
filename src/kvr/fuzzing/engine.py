@@ -23,6 +23,7 @@ from kvr.fuzzing.corpus import Corpus
 from kvr.fuzzing.dictionary import Dictionary
 from kvr.fuzzing.mutator import Mutator
 from kvr.fuzzing.scheduler import CorpusEntry, rarity_weights, weighted_choice
+from kvr.fuzzing.structure import FieldLayout
 from kvr.targets.base import Target
 
 log = logging.getLogger("kvr.engine")
@@ -68,8 +69,13 @@ class FuzzEngine:
         dictionary = Dictionary(target.dictionary_tokens())
         if config.dict_path:
             dictionary.extend(Dictionary.from_file(config.dict_path).tokens)
+        # Optionales Eingabe-Layout fuer feldbewusste Mutation.
+        structure = FieldLayout.from_specs(config.structure) if config.structure else None
         self.mutator = Mutator(
-            seed=config.seed, max_size=config.max_input_size, dictionary=dictionary
+            seed=config.seed,
+            max_size=config.max_input_size,
+            dictionary=dictionary,
+            structure=structure,
         )
 
     def run(self) -> FuzzStats:
