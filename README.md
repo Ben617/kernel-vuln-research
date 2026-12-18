@@ -185,6 +185,19 @@ python -m virtualisation.main --backend virtualbox --image debian.vmdk \
 nach einem Crash). Danach `config.yaml` → `target.linux.device` auf den
 Geraeteknoten des Treibers zeigen lassen.
 
+**Restore-Schleife** (`--restore-rounds N`): Fuzzt in N Runden und setzt die VM
+nach jeder Runde auf `pre-fuzz` zurueck – so startet jede Runde aus einem
+sauberen Kernelzustand (wichtig, wenn ein Crash die Maschine haengen laesst),
+behaelt aber den gewachsenen Korpus (er wird herausgeholt und nach dem Restore
+erneut eingespielt). Der Snapshot wird dabei NACH der kvr-Installation gezogen,
+damit das Zuruecksetzen kvr und den Treiber behaelt. Impliziert `--snapshot`.
+
+```bash
+python -m virtualisation.main --backend virtualbox --image debian.vmdk \
+  --os linux --driver-setup virtualisation/scripts/setup-vuln-mod.sh \
+  --restore-rounds 5
+```
+
 ### Runbook: echtes KASAN/KCOV-Fuzzing
 
 Zuverlaessige Bug-Erkennung (KASAN) und coverage-gefuehrtes Fuzzing (KCOV)
@@ -276,8 +289,16 @@ Live-Erkennung in einer VM mit angehaengtem WinDbg/KD fuzzen.
 kvr fuzz --os windows --iterations 100000
 ```
 
-> Hinweis: fuer Windows gibt es (noch) kein KCOV-Pendant; coverage-gefuehrtes
-> Fuzzing waere ueber WinAFL (DynamoRIO) oder kAFL (Intel PT) moeglich.
+**Windows-Coverage** (kein KCOV-Pendant): ueber externe Tracer, konfiguriert via
+`target.windows.coverage_backend`:
+
+- `winafl` – kvr liest **DynamoRIO/drcov**-Dateien aus `coverage_dir` ein
+  (`_winafl.py` parst die Basic-Block-Tabelle, optional auf `coverage_module`
+  gefiltert) und nutzt sie wie KCOV fuer die Korpus-Priorisierung.
+- `kafl` – Intel-PT-Tracing im Hypervisor (extern); kvr uebernimmt Seeds/Triage.
+
+Setup des Harness (drrun/WinAFL-Kommandozeilen, kAFL-Hinweise):
+`virtualisation/scripts/winafl-harness.md`.
 
 ## Struktur-bewusste Mutation, Korpus & Demo
 
@@ -295,13 +316,12 @@ kvr fuzz --os windows --iterations 100000
 
 ## Roadmap / naechste Schritte
 
-- Windows-Coverage via WinAFL (DynamoRIO) / kAFL (Intel PT) anbinden – fuer
-  Windows gibt es kein KCOV-Pendant, daher ist coverage-gefuehrtes Fuzzing dort
-  nur ueber externe Tracer moeglich.
 - Optional: Anbindung bestehender Fuzzer (syzkaller, kAFL) statt Eigenimplementierung.
 - `virtualisation/`: ein KASAN/KCOV-instrumentiertes Gast-Image automatisch
   bauen (aktuell vom Nutzer bereitzustellen) und optional preseed/autoinstall
-  fuer netinst-ISOs (statt Cloud-Image); Restore-Schleife nach jedem Crash.
+  fuer netinst-ISOs (statt Cloud-Image).
+- WinAFL-Mutationsschleife direkt treiben (persistent mode) statt nur drcov zu
+  ingestieren; kAFL-Setup automatisieren.
 
 Erledigt: `virtualisation/` erkennt die Hypervisoren des Hosts (KVM/VirtualBox/
 VMware/vSphere), provisioniert per **cloud-init** (NoCloud-Seed-ISO), fuehrt
@@ -329,3 +349,14 @@ Crash mehrachsig ein:
 Die Bewertung haengt an jedem Crash (`analyze()`), erscheint im Report unter
 „Klassifizierung" und in der `kvr triage`-Tabelle (Spalten Grund/Art);
 `kvr triage --json` exportiert alles maschinenlesbar.
+
+Erledigt: **Restore-Schleife** (`--restore-rounds N`) setzt die VM nach jeder
+Fuzzing-Runde auf den `pre-fuzz`-Snapshot zurueck (sauberer Kernelzustand nach
+einem Crash) und spielt den gesammelten Korpus erneut ein; der Snapshot wird
+nach der kvr-Installation gezogen, sodass das Zuruecksetzen kvr/Treiber behaelt.
+
+Erledigt: **Windows-Coverage** ueber `target.windows.coverage_backend=winafl` –
+`targets/_winafl.py` liest DynamoRIO/drcov-Dateien (Basic-Block-Tabelle, optional
+auf ein Modul gefiltert) und speist sie wie KCOV in den coverage-gefuehrten Loop;
+`kafl` (Intel PT) ist als externer Pfad vorgesehen. Harness-Runbook:
+`virtualisation/scripts/winafl-harness.md`.

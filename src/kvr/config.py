@@ -60,6 +60,17 @@ class WindowsTargetConfig(BaseModel):
     # Crash-Erkennung ueber neue Minidumps (Bugcheck).
     minidump_dir: str = "C:/Windows/Minidump"
     watch_minidumps: bool = True
+    # Coverage-Quelle (kein KCOV unter Windows):
+    #   none   = keine Coverage
+    #   winafl = DynamoRIO/drcov-Dateien aus coverage_dir einlesen
+    #   kafl   = Intel PT via kAFL (extern; hier nur dokumentiert)
+    coverage_backend: Literal["none", "winafl", "kafl"] = "none"
+    # Verzeichnis, in das das Harness (WinAFL/drrun -t drcov) pro Testfall eine
+    # drcov-*.log schreibt.
+    coverage_dir: str = "coverage"
+    # Optionaler Modulname (Teilstring), auf den die Coverage gefiltert wird,
+    # z.B. der Zieltreiber "mydriver.sys". Leer = alle Module.
+    coverage_module: str | None = None
 
 
 class TargetConfig(BaseModel):

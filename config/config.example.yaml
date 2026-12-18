@@ -43,6 +43,10 @@ target:
     allowed_syscalls: []         # PFLICHT fuer syscall, z.B. ["NtQuerySystemInformation"]
     minidump_dir: "C:/Windows/Minidump"
     watch_minidumps: true        # Bugcheck-Erkennung ueber neue *.dmp
+    # Coverage-Quelle (kein KCOV unter Windows), s. scripts/winafl-harness.md:
+    coverage_backend: "none"     # none | winafl (DynamoRIO/drcov) | kafl (Intel PT)
+    coverage_dir: "coverage"     # Verzeichnis mit drcov-*.log (winafl)
+    coverage_module: null        # auf Modul filtern, z.B. "mydriver.sys"
 
 fuzzing:
   seed: 0                # 0 = zufaellig

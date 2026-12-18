@@ -159,6 +159,23 @@ class WindowsTarget(Target):
             self._watcher = MinidumpWatcher(wc.minidump_dir)
             self._watcher.snapshot()
 
+        # Coverage (kein KCOV unter Windows): optional aus WinAFL/drcov-Dateien.
+        self._cov: Any = None
+        if self.config.fuzzing.coverage and wc.coverage_backend == "winafl":
+            from kvr.targets._winafl import DrcovCoverage
+
+            self._cov = DrcovCoverage(wc.coverage_dir, wc.coverage_module)
+            self.has_coverage = True
+            log.info(
+                "Windows-Coverage via WinAFL/drcov aus %s (Modul=%s)",
+                wc.coverage_dir, wc.coverage_module or "alle",
+            )
+        elif self.config.fuzzing.coverage and wc.coverage_backend == "kafl":
+            log.warning(
+                "coverage_backend=kafl wird extern (Intel PT/kAFL) getraced; "
+                "kvr liest hier keine Coverage ein (siehe README)."
+            )
+
         if self.interface == "ioctl":
             if not self.symlink:
                 raise RuntimeError(
@@ -241,6 +258,8 @@ class WindowsTarget(Target):
             # Rueckgabefehler sind der Normalfall, KEIN Crash.
             output = f"winerror={getattr(exc, 'winerror', exc.errno)}"
 
+        coverage = self._cov.collect() if self._cov is not None else None
+
         new_dumps = self._watcher.new_dumps() if self._watcher is not None else []
         if new_dumps:
             return ExecResult(
@@ -248,11 +267,12 @@ class WindowsTarget(Target):
                 timed_out=timed_out,
                 output=f"Bugcheck – neuer Minidump: {new_dumps[-1]}",
                 artifacts={"minidumps": new_dumps, "last_call": output},
+                coverage=coverage,
             )
         if timed_out:
             # Hang als Fund festhalten (DoS-Kandidat), Repro bleibt erhalten.
-            return ExecResult(crashed=True, timed_out=True, output=output)
-        return ExecResult(crashed=False, timed_out=False, output=output)
+            return ExecResult(crashed=True, timed_out=True, output=output, coverage=coverage)
+        return ExecResult(crashed=False, timed_out=False, output=output, coverage=coverage)
 
     def describe(self) -> str:
         iface = getattr(self, "interface", self.config.target.windows.interface)
