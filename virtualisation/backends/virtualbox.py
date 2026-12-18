@@ -145,6 +145,10 @@ class VirtualBoxBackend(Backend):
     def restore(self, guest: GuestConfig, name: str) -> list[CmdResult]:
         return [self.runner(snapshot_restore_argv(guest, name))]
 
+    def power_off(self, guest: GuestConfig) -> list[CmdResult]:
+        # VBoxManage setzt einen Snapshot nur bei ausgeschalteter VM zurueck.
+        return [self.runner(poweroff_argv(guest))]
+
     def destroy(self, guest: GuestConfig) -> list[CmdResult]:
         # Jeder Schritt ist Best-Effort (VM evtl. schon aus / Medium nicht da).
         # WICHTIG: erst die Medien loesen, dann --delete -> das Basis-Image

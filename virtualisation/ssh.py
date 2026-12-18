@@ -30,9 +30,14 @@ def ssh_argv(guest: GuestConfig, remote_cmd: str) -> list[str]:
     return argv
 
 
-def scp_in_argv(guest: GuestConfig, local: str, remote: str) -> list[str]:
-    """``scp``-Kommandozeile Host -> Gast."""
-    argv = ["scp", *_SSH_OPTS, "-P", str(guest.ssh_port)]
+def scp_in_argv(
+    guest: GuestConfig, local: str, remote: str, recursive: bool = False
+) -> list[str]:
+    """``scp``-Kommandozeile Host -> Gast (``recursive`` fuer Verzeichnisse)."""
+    argv = ["scp", *_SSH_OPTS]
+    if recursive:
+        argv.append("-r")
+    argv += ["-P", str(guest.ssh_port)]
     if guest.ssh_key:
         argv += ["-i", guest.ssh_key]
     argv += [local, f"{guest.ssh_user}@{guest.ssh_host}:{remote}"]
@@ -79,8 +84,10 @@ def run_in_guest(guest: GuestConfig, runner: Runner, remote_cmd: str) -> CmdResu
     return runner(ssh_argv(guest, remote_cmd))
 
 
-def copy_in(guest: GuestConfig, runner: Runner, local: str, remote: str) -> CmdResult:
-    return runner(scp_in_argv(guest, local, remote))
+def copy_in(
+    guest: GuestConfig, runner: Runner, local: str, remote: str, recursive: bool = False
+) -> CmdResult:
+    return runner(scp_in_argv(guest, local, remote, recursive=recursive))
 
 
 def copy_out(guest: GuestConfig, runner: Runner, remote: str, local: str) -> CmdResult:

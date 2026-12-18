@@ -12,7 +12,15 @@ from virtualisation import cloudinit, ssh
 from virtualisation.backends import backend_names, get_backend, kvm, virtualbox, vmware, vsphere
 from virtualisation.base import GuestConfig, RecordingRunner, ToolPipeline
 from virtualisation.detect import detect_all, pick_backend
-from virtualisation.main import main, orchestrate, remote_setup_script, tar_argv
+from virtualisation.main import (
+    main,
+    orchestrate,
+    remote_fuzz_script,
+    remote_install_script,
+    remote_setup_script,
+    remote_triage_script,
+    tar_argv,
+)
 
 
 def _guest() -> GuestConfig:
@@ -445,3 +453,72 @@ def test_orchestrate_installs_kernel_deb_and_reboots(tmp_path):
     assert any("scp" in s and "linux-image-6.6-kasan.deb" in s for s in joined)
     assert any("dpkg -i" in s for s in joined)
     assert any("reboot" in s for s in joined)
+
+
+# -- Restore-Schleife ------------------------------------------------------
+def test_remote_scripts_split():
+    p = ToolPipeline(os_name="linux", iterations=1234, coverage=True)
+    install = remote_install_script(p)
+    fuzz = remote_fuzz_script(p)
+    triage = remote_triage_script(p)
+    # Install: entpacken + venv + pip, aber NICHT fuzzen.
+    assert "pip install" in install and "kvr fuzz" not in install
+    # Fuzz: nur die Schleife, mit sudo (linux) + coverage + iterations.
+    assert "kvr fuzz --os linux" in fuzz and "--coverage" in fuzz and "1234" in fuzz
+    assert fuzz.count("kvr fuzz") == 1 and "sudo" in fuzz
+    # Triage: triage + report.
+    assert "kvr triage" in triage and "kvr report" in triage
+    # Die kombinierte Variante enthaelt weiterhin alle drei Schritte.
+    combined = remote_setup_script(p)
+    assert "pip install" in combined and "kvr fuzz" in combined and "kvr triage" in combined
+
+
+def test_scp_in_recursive_flag():
+    g = _guest()
+    assert "-r" in ssh.scp_in_argv(g, "corpus", "/home/kvr/kvr", recursive=True)
+    assert "-r" not in ssh.scp_in_argv(g, "a.sh", "/tmp/a.sh")
+
+
+def test_restore_loop_resets_and_reseeds(tmp_path):
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    rounds = 3
+    orchestrate(
+        backend, _guest(), ToolPipeline(os_name="linux"), runner,
+        project_root=".", results_dir=str(tmp_path / "out"),
+        restore_rounds=rounds, ssh_sleep=lambda _: None,
+    )
+    joined = [" ".join(c) for c in runner.calls]
+    takes = [s for s in joined if "snapshot t take pre-fuzz" in s]
+    restores = [s for s in joined if "snapshot t restore pre-fuzz" in s]
+    poweroffs = [s for s in joined if "controlvm t poweroff" in s]
+    fuzzes = [s for s in joined if "kvr fuzz" in s]
+    # Korpus wird jede Runde herausgeholt und zwischen den Runden zurueckgespielt.
+    corpus_out = [s for s in joined
+                  if s.startswith("scp") and ":/home/kvr/kvr/corpus" in s]
+    corpus_in = [s for s in joined if s.startswith("scp") and "-r" in s
+                 and s.rstrip().endswith(":/home/kvr/kvr")]
+    assert len(takes) == 1                 # Snapshot genau einmal (nach Install)
+    assert len(restores) == rounds - 1     # nach jeder Runde ausser der letzten
+    # power_off vor jedem Restore (rounds-1); destroy am Ende schaltet zusaetzlich aus.
+    assert len(poweroffs) >= rounds - 1
+    assert len(fuzzes) == rounds
+    assert len(corpus_out) == rounds
+    assert len(corpus_in) == rounds - 1
+    # Triage laeuft nach der Schleife.
+    assert any("kvr triage" in s for s in joined)
+
+
+def test_no_restore_loop_keeps_single_run(tmp_path):
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    orchestrate(
+        backend, _guest(), ToolPipeline(os_name="linux"), runner,
+        project_root=".", results_dir=str(tmp_path / "out"),
+        snapshot=True, ssh_sleep=lambda _: None,
+    )
+    joined = [" ".join(c) for c in runner.calls]
+    assert not any("restore pre-fuzz" in s for s in joined)
+    assert not any("controlvm t poweroff" in s for s in joined if "poweroff" in s and "restore" in s)
+    # Kombiniertes Skript: ein Durchlauf mit allen Schritten.
+    assert sum(s.count("kvr fuzz") for s in joined) == 1

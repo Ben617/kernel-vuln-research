@@ -131,6 +131,14 @@ class Backend(abc.ABC):
         """Auf einen Snapshot zuruecksetzen. Backends ohne Unterstuetzung: No-op."""
         return []
 
+    def power_off(self, guest: GuestConfig) -> list[CmdResult]:
+        """VM hart ausschalten (ohne sie zu entfernen). Default: No-op.
+
+        Fuer die Restore-Schleife noetig: viele Hypervisoren setzen einen
+        Snapshot nur bei ausgeschalteter VM zurueck.
+        """
+        return []
+
     # -- Hilfen ------------------------------------------------------------
     def _run_all(self, argvs: Sequence[Sequence[str]]) -> list[CmdResult]:
         """Mehrere Kommandozeilen der Reihe nach ausfuehren; bei Fehler stoppen."""

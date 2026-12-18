@@ -61,19 +61,14 @@ def tar_argv(project_root: str, out: str = TARBALL) -> list[str]:
     ]
 
 
-def remote_setup_script(pipeline: ToolPipeline) -> str:
-    """Shell-Kommando, das kvr im Gast installiert und ausfuehrt.
+def _sudo_prefix(pipeline: ToolPipeline) -> str:
+    # Echtes Fuzzing (``--os linux``) braucht root (``/dev/kmsg``, KCOV); Demo nicht.
+    return "" if pipeline.os_name == "demo" else "sudo "
 
-    Echtes Fuzzing (``--os linux``) braucht root (``/dev/kmsg``, KCOV) -> dann
-    laufen kvr-Aufrufe unter ``sudo``. Das Demo-Target braucht keinen root.
-    """
+
+def remote_install_script(pipeline: ToolPipeline) -> str:
+    """kvr im Gast entpacken und installieren (einmalig, vor dem Fuzzing)."""
     d = shlex.quote(pipeline.remote_dir)
-    cov = " --coverage" if pipeline.coverage else ""
-    sudo = "" if pipeline.os_name == "demo" else "sudo "
-    fuzz = (
-        f"{sudo}./.venv/bin/kvr fuzz --os {shlex.quote(pipeline.os_name)} "
-        f"--iterations {int(pipeline.iterations)}{cov}"
-    )
     return (
         "set -e; "
         # Warten, bis cloud-init Pakete + Treiber-Setup abgeschlossen hat.
@@ -81,11 +76,44 @@ def remote_setup_script(pipeline: ToolPipeline) -> str:
         f"mkdir -p {d}; cd {d}; "
         f"tar xzf {d}/{TARBALL} -C {d}; "
         "python3 -m venv .venv; "
-        "./.venv/bin/pip install -e . >/dev/null; "
-        f"{fuzz}; "
-        f"{sudo}./.venv/bin/kvr triage || true; "
+        "./.venv/bin/pip install -e . >/dev/null"
+    )
+
+
+def remote_fuzz_script(pipeline: ToolPipeline) -> str:
+    """Nur die Fuzzing-Schleife (laedt einen vorhandenen Korpus und setzt fort)."""
+    d = shlex.quote(pipeline.remote_dir)
+    cov = " --coverage" if pipeline.coverage else ""
+    return (
+        f"set -e; cd {d}; "
+        f"{_sudo_prefix(pipeline)}./.venv/bin/kvr fuzz "
+        f"--os {shlex.quote(pipeline.os_name)} "
+        f"--iterations {int(pipeline.iterations)}{cov}"
+    )
+
+
+def remote_triage_script(pipeline: ToolPipeline) -> str:
+    """Gesammelte Crashes triagieren und einen Report erzeugen."""
+    d = shlex.quote(pipeline.remote_dir)
+    sudo = _sudo_prefix(pipeline)
+    return (
+        f"cd {d}; {sudo}./.venv/bin/kvr triage || true; "
         'CID=$(ls crashes/*.json 2>/dev/null | head -1); '
         f'[ -n "$CID" ] && {sudo}./.venv/bin/kvr report --crash "$CID" || true'
+    )
+
+
+def remote_setup_script(pipeline: ToolPipeline) -> str:
+    """Komplette Kette in einem Kommando: installieren + fuzzen + triagieren.
+
+    Fuer den einfachen Lauf ohne Restore-Schleife. Die Restore-Schleife nutzt
+    stattdessen ``remote_install_script`` / ``remote_fuzz_script`` /
+    ``remote_triage_script`` einzeln.
+    """
+    return (
+        f"{remote_install_script(pipeline)}; "
+        f"{remote_fuzz_script(pipeline)}; "
+        f"{remote_triage_script(pipeline)}"
     )
 
 
@@ -95,6 +123,48 @@ class OrchestrationResult:
     steps: list[CmdResult]
     results_dir: str
     ok: bool
+
+
+def _run_restore_loop(
+    backend: Backend,
+    guest: GuestConfig,
+    runner: Runner,
+    pipeline: ToolPipeline,
+    results_dir: str,
+    rounds: int,
+    ssh_sleep: Callable[[float], None],
+    steps: list[CmdResult],
+    record: Callable[[CmdResult], bool],
+) -> bool:
+    """Fuzzen -> nach einem Crash die VM auf ``pre-fuzz`` zuruecksetzen -> weiter.
+
+    Pro Runde laeuft eine Fuzzing-Schleife; danach werden Crashes und Korpus
+    herausgeholt (damit der Fortschritt den Restore ueberlebt). Ist noch eine
+    Runde offen, wird die VM ausgeschaltet, auf den Snapshot zurueckgesetzt,
+    neu gestartet und der gesammelte Korpus erneut eingespielt – so startet
+    jede Runde aus einem sauberen Kernelzustand, aber mit gewachsenem Korpus.
+    """
+    corpus_local = str(Path(results_dir) / "corpus")
+    ok = True
+    for rnd in range(rounds):
+        ok = record(ssh.run_in_guest(guest, runner, remote_fuzz_script(pipeline)))
+        for sub in ("crashes", "corpus"):
+            record(ssh.copy_out(guest, runner, f"{pipeline.remote_dir}/{sub}", results_dir))
+        if rnd >= rounds - 1:
+            break
+        steps += backend.power_off(guest)
+        steps += backend.restore(guest, "pre-fuzz")
+        steps += backend.start(guest)
+        if not ssh.wait_for_ssh(guest, runner, sleep=ssh_sleep):
+            steps.append(CmdResult(
+                ["<wait_for_ssh:post-restore>"], 1, "", "Gast nach Restore nicht erreichbar",
+            ))
+            return False
+        # Korpus zurueck in den (zurueckgesetzten) Gast – rekursiv (Verzeichnis).
+        record(ssh.copy_in(
+            guest, runner, corpus_local, pipeline.remote_dir, recursive=True,
+        ))
+    return ok
 
 
 def orchestrate(
@@ -109,6 +179,7 @@ def orchestrate(
     driver_script: str | None = None,
     kernel_deb: str | None = None,
     snapshot: bool = False,
+    restore_rounds: int = 0,
     ephemeral_disk: bool = True,
     ssh_sleep: Callable[[float], None] = time.sleep,
     dry_run: bool = False,
@@ -182,9 +253,10 @@ def orchestrate(
         record(ssh.copy_in(guest, runner, driver_script, remote_drv))
         record(ssh.run_in_guest(guest, runner, f"sudo bash {shlex.quote(remote_drv)}"))
 
-    # 2c) Vor dem Fuzzing einen Snapshot anlegen (sauberer Restore-Punkt nach
-    #     einem Crash – inkl. geladenem Treiber).
-    if snapshot:
+    # 2c) Snapshot fuer den einfachen Lauf (ohne Restore-Schleife) hier anlegen.
+    #     Bei aktiver Restore-Schleife wird der Snapshot erst NACH der
+    #     kvr-Installation gezogen (s.u.), damit ein Restore kvr behaelt.
+    if snapshot and restore_rounds <= 0:
         steps += backend.snapshot(guest, "pre-fuzz")
 
     # 3) kvr in den Gast kopieren.
@@ -194,7 +266,21 @@ def orchestrate(
     record(ssh.copy_in(guest, runner, TARBALL, f"{pipeline.remote_dir}/{TARBALL}"))
 
     # 4) Installieren + fuzzen + triagieren + Report.
-    ok_run = record(ssh.run_in_guest(guest, runner, remote_setup_script(pipeline)))
+    if restore_rounds > 0:
+        # Restore-Schleife: einmal installieren, Snapshot NACH der Installation
+        # (damit ein Restore kvr + Treiber behaelt), dann pro Runde fuzzen und
+        # die VM nach einem Crash auf den Snapshot zuruecksetzen.
+        record(ssh.run_in_guest(guest, runner, remote_install_script(pipeline)))
+        # Der Snapshot ist fuer die Schleife zwingend (Restore-Punkt), daher
+        # hier unabhaengig vom --snapshot-Flag anlegen.
+        steps += backend.snapshot(guest, "pre-fuzz")
+        ok_run = _run_restore_loop(
+            backend, guest, runner, pipeline, results_dir,
+            restore_rounds, ssh_sleep, steps, record,
+        )
+        record(ssh.run_in_guest(guest, runner, remote_triage_script(pipeline)))
+    else:
+        ok_run = record(ssh.run_in_guest(guest, runner, remote_setup_script(pipeline)))
 
     # 5) Ergebnisse zurueckholen (auch bei Fehlschlag versuchen).
     if not dry_run:
@@ -261,6 +347,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="KASAN/KCOV-Kernel-.deb; wird im Gast installiert, danach rebootet.")
     p.add_argument("--snapshot", action="store_true",
                    help="Vor dem Fuzzing einen Snapshot 'pre-fuzz' anlegen.")
+    p.add_argument("--restore-rounds", type=int, default=0, metavar="N",
+                   help="Restore-Schleife: N Fuzzing-Runden, nach jeder Runde die VM "
+                        "auf 'pre-fuzz' zuruecksetzen (impliziert --snapshot).")
     p.add_argument("--reuse-base-image", action="store_true",
                    help="Basis-Image direkt booten statt pro Lauf zu klonen "
                         "(schneller, aber das Image wird veraendert).")
@@ -316,7 +405,9 @@ def main(argv: list[str] | None = None) -> int:
         project_root=args.project_root, results_dir=args.results, keep=args.keep,
         pubkey_path=pubkey_path, driver_script=args.driver_setup,
         kernel_deb=args.kernel_deb,
-        snapshot=args.snapshot, ephemeral_disk=not args.reuse_base_image,
+        snapshot=args.snapshot or args.restore_rounds > 0,
+        restore_rounds=args.restore_rounds,
+        ephemeral_disk=not args.reuse_base_image,
         dry_run=args.dry_run,
     )
 
