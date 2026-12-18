@@ -88,7 +88,9 @@ class ToolPipeline:
     os_name: str = "demo"           # demo | linux | windows
     iterations: int = 20000
     coverage: bool = True
-    remote_dir: str = "/opt/kvr"    # Zielverzeichnis im Gast
+    # Zielverzeichnis im Gast: im Home des ssh_user (``/opt`` gehoert root, der
+    # unprivilegierte Gast-Nutzer kann dort nicht ``mkdir``).
+    remote_dir: str = "/home/kvr/kvr"
 
 
 class Backend(abc.ABC):
@@ -115,6 +117,14 @@ class Backend(abc.ABC):
     @abc.abstractmethod
     def destroy(self, guest: GuestConfig) -> list[CmdResult]:
         """VM stoppen und entfernen."""
+
+    def snapshot(self, guest: GuestConfig, name: str) -> list[CmdResult]:
+        """Snapshot anlegen. Backends ohne Unterstuetzung: No-op."""
+        return []
+
+    def restore(self, guest: GuestConfig, name: str) -> list[CmdResult]:
+        """Auf einen Snapshot zuruecksetzen. Backends ohne Unterstuetzung: No-op."""
+        return []
 
     # -- Hilfen ------------------------------------------------------------
     def _run_all(self, argvs: Sequence[Sequence[str]]) -> list[CmdResult]:

@@ -152,6 +152,41 @@ Laufwerk).
 > Eine netinst-ISO (Installer) braucht stattdessen preseed/autoinstall – das ist
 > hier **nicht** implementiert.
 
+Fuer VirtualBox + `genericcloud` sind drei Dinge noetig (sonst ist der Gast nicht
+per SSH erreichbar), alle im Code hinterlegt:
+
+- **virtio-scsi** fuer die Root-Platte – das schlanke initramfs hat keinen
+  AHCI/SATA-Treiber (sonst findet der Gast die Platte nicht).
+- **virtio-net** fuer die NIC (`--nictype1 virtio`) – der e1000-Default-Treiber
+  fehlt im Image, sonst gibt es im Gast **gar keine** Netzwerkschnittstelle.
+- eine **`network-config`** in der Seed-ISO (DHCP auf `en*`/`eth*`) – sonst
+  laesst cloud-init die Schnittstelle `unmanaged` (keine IP, kein Netz).
+
+Beim Aufraeumen loest das Backend erst alle Medien und ruft dann
+`unregistervm --delete`, damit das Basis-Image **nicht mitgeloescht** wird.
+
+### Echtes Fuzzing (`--os linux`) + Zieltreiber
+
+Fuer echtes Fuzzing laeuft `kvr` im Gast unter `sudo` (fuer `/dev/kmsg`/KCOV).
+Ein Treiber-Setup-Skript wird per cloud-init beim ersten Boot ausgefuehrt –
+`virtualisation/scripts/setup-hevd-linux.sh` baut/laedt den Uebungstreiber
+**HEVD** (nur in der VM!):
+
+```bash
+python -m virtualisation.main --backend virtualbox --image debian.vmdk \
+  --os linux --driver-setup virtualisation/scripts/setup-hevd-linux.sh --snapshot
+```
+
+`--snapshot` legt vor dem Fuzzing den Snapshot `pre-fuzz` an (zum Zuruecksetzen
+nach einem Crash). Danach `config.yaml` → `target.linux.device` auf den
+Geraeteknoten des Treibers zeigen lassen.
+
+> **KASAN/KCOV noetig.** Zuverlaessige Bug-Erkennung (KASAN) und
+> coverage-gefuehrtes Fuzzing (KCOV) brauchen einen **eigens gebauten Kernel**
+> mit `CONFIG_KASAN=y`/`CONFIG_KCOV=y` im Gast-Image. Ein Standard-Cloud-Kernel
+> hat beides nicht – dann gibt es nur Oops/Panic-Erkennung ueber `/dev/kmsg` und
+> keine Coverage. Dieser Kernel-Bau ist bewusst nicht automatisiert.
+
 ## Linux-Target
 
 `targets/linux.py` ist real implementiert (Ausfuehrung nur unter Linux, am
@@ -229,13 +264,15 @@ kvr fuzz --os windows --iterations 100000
   Windows gibt es kein KCOV-Pendant, daher ist coverage-gefuehrtes Fuzzing dort
   nur ueber externe Tracer moeglich.
 - Optional: Anbindung bestehender Fuzzer (syzkaller, kAFL) statt Eigenimplementierung.
-- `virtualisation/`: Unterstuetzung instrumentierter Gast-Images (`--os linux`)
-  und optional preseed/autoinstall fuer netinst-ISOs (statt Cloud-Image).
+- `virtualisation/`: ein KASAN/KCOV-instrumentiertes Gast-Image automatisch
+  bauen (aktuell vom Nutzer bereitzustellen) und optional preseed/autoinstall
+  fuer netinst-ISOs (statt Cloud-Image); Restore-Schleife nach jedem Crash.
 
 Erledigt: `virtualisation/` erkennt die Hypervisoren des Hosts (KVM/VirtualBox/
-VMware/vSphere), provisioniert per **cloud-init** (NoCloud-Seed-ISO) und fuehrt
-`kvr` demo-first in einer VM aus (Provisionierung → Transfer → Lauf →
-Ergebnis-Rueckholung); siehe `python -m virtualisation.main --help`.
+VMware/vSphere), provisioniert per **cloud-init** (NoCloud-Seed-ISO), fuehrt
+`kvr` in einer VM aus (demo-first, oder `--os linux` mit `sudo` + Treiber-Setup)
+und holt die Ergebnisse zurueck; optional Snapshot vor dem Fuzzing (`--snapshot`).
+Siehe `python -m virtualisation.main --help`.
 
 Erledigt: `triage/analyzer.py` dedupliziert ueber **Stack-Hashing** (die obersten
 Funktionssymbole statt der ganzen Ausgabe) und liefert eine `!exploitable`-aehnliche

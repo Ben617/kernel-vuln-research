@@ -43,33 +43,47 @@ TARBALL = "kvr.tar.gz"
 
 # -- Remote-Kommandos (reine Funktionen, testbar) --------------------------
 def tar_argv(project_root: str, out: str = TARBALL) -> list[str]:
-    """Host-seitig ein Tarball des Projekts bauen (Laufzeit-/VCS-Daten raus)."""
+    """Host-seitig ein Tarball des Projekts bauen (Laufzeit-/VCS-Daten raus).
+
+    ``iso/`` und ``vm-results/`` (grosse Images, Lauf-Artefakte) sowie das
+    Tarball selbst MUESSEN raus: sonst packt tar das gerade laufende VM-Image
+    mit ein (mehrere GB, aendert sich beim Lesen -> tar-Exit 1).
+    """
     return [
         "tar", "czf", out,
         "--exclude=.git", "--exclude=.venv", "--exclude=workdir",
         "--exclude=corpus", "--exclude=crashes", "--exclude=reports",
+        "--exclude=iso", "--exclude=vm-results", f"--exclude={out}",
+        "--exclude=*.qcow2", "--exclude=*.vmdk", "--exclude=*.iso",
         "-C", project_root, ".",
     ]
 
 
 def remote_setup_script(pipeline: ToolPipeline) -> str:
-    """Shell-Kommando, das kvr im Gast installiert und ausfuehrt."""
+    """Shell-Kommando, das kvr im Gast installiert und ausfuehrt.
+
+    Echtes Fuzzing (``--os linux``) braucht root (``/dev/kmsg``, KCOV) -> dann
+    laufen kvr-Aufrufe unter ``sudo``. Das Demo-Target braucht keinen root.
+    """
     d = shlex.quote(pipeline.remote_dir)
     cov = " --coverage" if pipeline.coverage else ""
+    sudo = "" if pipeline.os_name == "demo" else "sudo "
     fuzz = (
-        f"./.venv/bin/kvr fuzz --os {shlex.quote(pipeline.os_name)} "
+        f"{sudo}./.venv/bin/kvr fuzz --os {shlex.quote(pipeline.os_name)} "
         f"--iterations {int(pipeline.iterations)}{cov}"
     )
     return (
         "set -e; "
+        # Warten, bis cloud-init Pakete + Treiber-Setup abgeschlossen hat.
+        "(command -v cloud-init >/dev/null && sudo cloud-init status --wait) || true; "
         f"mkdir -p {d}; cd {d}; "
         f"tar xzf {d}/{TARBALL} -C {d}; "
         "python3 -m venv .venv; "
         "./.venv/bin/pip install -e . >/dev/null; "
         f"{fuzz}; "
-        "./.venv/bin/kvr triage || true; "
+        f"{sudo}./.venv/bin/kvr triage || true; "
         'CID=$(ls crashes/*.json 2>/dev/null | head -1); '
-        '[ -n "$CID" ] && ./.venv/bin/kvr report --crash "$CID" || true'
+        f'[ -n "$CID" ] && {sudo}./.venv/bin/kvr report --crash "$CID" || true'
     )
 
 
@@ -90,6 +104,8 @@ def orchestrate(
     results_dir: str,
     keep: bool = False,
     pubkey_path: str | None = None,
+    driver_script: str | None = None,
+    snapshot: bool = False,
     dry_run: bool = False,
 ) -> OrchestrationResult:
     """Die komplette Kette fahren. Bricht bei erstem Fehler ab (ausser destroy)."""
@@ -101,15 +117,26 @@ def orchestrate(
 
     # 0) cloud-init-Seed bauen (user-data/meta-data -> seed.iso) und am Gast
     #    hinterlegen. Im Dry-Run werden keine Dateien geschrieben, nur der Plan.
+    #    Ein Treiber-Setup-Skript wird per write_files/runcmd beim ersten Boot
+    #    ausgefuehrt (z.B. HEVD bauen/laden fuer echtes Fuzzing).
     seed_iso = str(Path(results_dir) / "seed.iso")
     ud_path = str(Path(results_dir) / "user-data")
     md_path = str(Path(results_dir) / "meta-data")
+    nc_path = str(Path(results_dir) / "network-config")
     pubkey = cloudinit.read_pubkey(pubkey_path)
+    write_files: list[tuple[str, str]] | None = None
+    runcmd: list[str] | None = None
+    if driver_script and Path(driver_script).is_file():
+        content = Path(driver_script).read_text(encoding="utf-8")
+        remote = "/opt/kvr-driver-setup.sh"
+        write_files = [(remote, content)]
+        runcmd = [f"bash {remote}"]
     if not dry_run:
-        ud_path, md_path = cloudinit.write_seed_files(
-            results_dir, guest.ssh_user, pubkey, guest.name
+        ud_path, md_path, nc_path = cloudinit.write_seed_files(
+            results_dir, guest.ssh_user, pubkey, guest.name,
+            write_files=write_files, runcmd=runcmd,
         )
-    if not record(runner(cloudinit.genisoimage_argv(ud_path, md_path, seed_iso))):
+    if not record(runner(cloudinit.genisoimage_argv(ud_path, md_path, seed_iso, nc_path))):
         return OrchestrationResult(backend.name, steps, results_dir, ok=False)
     guest.seed_iso = seed_iso
 
@@ -127,6 +154,10 @@ def orchestrate(
         if not keep:
             steps += backend.destroy(guest)
         return OrchestrationResult(backend.name, steps, results_dir, ok=False)
+
+    # 2b) Vor dem Fuzzing einen Snapshot anlegen (fuer Restore nach einem Crash).
+    if snapshot:
+        steps += backend.snapshot(guest, "pre-fuzz")
 
     # 3) kvr in den Gast kopieren.
     if not record(runner(tar_argv(project_root))):
@@ -190,10 +221,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Privater SSH-Key (Default: ~/.ssh/id_ed25519, falls vorhanden).")
     p.add_argument("--ssh-pubkey", default=None,
                    help="Public-Key fuer cloud-init (Default: <ssh-key>.pub).")
-    p.add_argument("--remote-dir", default="/opt/kvr")
+    p.add_argument("--remote-dir", default="/home/kvr/kvr",
+                   help="Zielverzeichnis im Gast (im Home des ssh_user, sonst keine Rechte).")
     p.add_argument("--results", default="vm-results", help="Host-Verzeichnis fuer Ergebnisse.")
     p.add_argument("--project-root", default=".", help="Projektwurzel (Quelle von kvr).")
     p.add_argument("--keep", action="store_true", help="VM nach dem Lauf nicht entfernen.")
+    p.add_argument("--driver-setup", default=None,
+                   help="Shell-Skript, das beim ersten Boot im Gast laeuft (Treiber bauen/laden).")
+    p.add_argument("--snapshot", action="store_true",
+                   help="Vor dem Fuzzing einen Snapshot 'pre-fuzz' anlegen.")
     p.add_argument("--detect-only", action="store_true", help="Nur Erkennung zeigen.")
     p.add_argument("--dry-run", action="store_true", help="Kommandoplan zeigen, nichts ausfuehren.")
     return p
@@ -244,7 +280,8 @@ def main(argv: list[str] | None = None) -> int:
     result = orchestrate(
         backend, guest, pipeline, runner,
         project_root=args.project_root, results_dir=args.results, keep=args.keep,
-        pubkey_path=pubkey_path, dry_run=args.dry_run,
+        pubkey_path=pubkey_path, driver_script=args.driver_setup,
+        snapshot=args.snapshot, dry_run=args.dry_run,
     )
 
     if args.dry_run:

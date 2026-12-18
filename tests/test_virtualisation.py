@@ -6,6 +6,8 @@ geprueft, die Ausfuehrung ueber einen RecordingRunner abgefangen.
 
 from __future__ import annotations
 
+import base64
+
 from virtualisation import cloudinit, ssh
 from virtualisation.backends import backend_names, get_backend, kvm, virtualbox, vmware, vsphere
 from virtualisation.base import GuestConfig, RecordingRunner, ToolPipeline
@@ -109,6 +111,7 @@ def test_remote_setup_script_demo_with_coverage():
     assert "kvr fuzz --os demo --iterations 5000 --coverage" in s
     assert "pip install -e ." in s
     assert "kvr triage" in s
+    assert "cloud-init status --wait" in s   # wartet auf die Provisionierung
 
 
 def test_remote_setup_script_without_coverage():
@@ -116,10 +119,28 @@ def test_remote_setup_script_without_coverage():
     assert "--coverage" not in s
 
 
+def test_remote_setup_script_demo_no_sudo():
+    s = remote_setup_script(ToolPipeline(os_name="demo"))
+    assert "sudo ./.venv/bin/kvr" not in s
+
+
+def test_remote_setup_script_linux_uses_sudo():
+    s = remote_setup_script(ToolPipeline(os_name="linux"))
+    assert "sudo ./.venv/bin/kvr fuzz --os linux" in s
+
+
 def test_tar_argv_excludes_runtime_dirs():
     argv = tar_argv("/proj")
     assert "--exclude=.git" in argv
     assert "--exclude=crashes" in argv
+
+
+def test_tar_argv_excludes_images_and_results():
+    # Sonst packt tar das laufende VM-Image mit ein (GB-gross, Exit 1).
+    argv = tar_argv("/proj")
+    assert "--exclude=iso" in argv
+    assert "--exclude=vm-results" in argv
+    assert "--exclude=*.vmdk" in argv
 
 
 # -- Orchestrator ----------------------------------------------------------
@@ -199,11 +220,74 @@ def test_genisoimage_argv_uses_cidata_label():
     assert "cidata" in argv
 
 
+def test_genisoimage_argv_includes_network_config():
+    argv = cloudinit.genisoimage_argv("ud", "md", "seed.iso", "network-config")
+    assert "network-config" in argv
+
+
+def test_network_config_does_dhcp_on_ethernets():
+    nc = cloudinit.render_network_config()
+    assert "version: 2" in nc
+    assert "dhcp4: true" in nc
+    assert 'name: "en*"' in nc
+
+
+def test_write_seed_files_writes_network_config(tmp_path):
+    ud, md, nc = cloudinit.write_seed_files(str(tmp_path), "kvr", "ssh-ed25519 K", "kvr")
+    assert (tmp_path / "network-config").is_file()
+    assert nc.endswith("network-config")
+
+
+def test_user_data_embeds_write_files_and_runcmd():
+    ud = cloudinit.render_user_data(
+        "kvr", "ssh-ed25519 K",
+        write_files=[("/opt/x.sh", "echo hi")],
+        runcmd=["bash /opt/x.sh"],
+    )
+    assert "write_files:" in ud
+    assert "/opt/x.sh" in ud
+    assert base64.b64encode(b"echo hi").decode() in ud   # b64-kodierter Inhalt
+    assert "runcmd:" in ud and "bash /opt/x.sh" in ud
+
+
 def test_virtualbox_seed_attach_builders():
     g = GuestConfig(image="disk.vdi", name="t", seed_iso="seed.iso")
     assert virtualbox.ide_ctl_argv(g)[:4] == ["VBoxManage", "storagectl", "t", "--name"]
     attach = virtualbox.attach_seed_argv(g, "seed.iso")
     assert "dvddrive" in attach and "seed.iso" in attach
+
+
+def test_virtualbox_uses_virtio_scsi_controller():
+    # genericcloud-Images booten in VBox nur ueber virtio, nicht SATA/AHCI.
+    assert "virtio-scsi" in virtualbox.storagectl_argv(_guest())
+
+
+def test_virtualbox_uses_virtio_net():
+    # Der e1000-Default fehlt im genericcloud-Image -> virtio-net noetig.
+    argv = virtualbox.modify_argv(_guest())
+    assert "--nictype1" in argv and "virtio" in argv
+
+
+def test_virtualbox_destroy_detaches_before_delete():
+    runner = RecordingRunner()
+    g = GuestConfig(image="disk.vmdk", name="t", seed_iso="seed.iso")
+    virtualbox.VirtualBoxBackend(runner=runner).destroy(g)
+    cmds = runner.calls
+    # Reihenfolge: ... Platte loesen ... dann unregistervm --delete.
+    detach = next(i for i, c in enumerate(cmds) if "storageattach" in c and "none" in c)
+    delete = next(i for i, c in enumerate(cmds) if "unregistervm" in c)
+    assert detach < delete
+
+
+def test_virtualbox_snapshot_builders():
+    g = _guest()
+    assert virtualbox.snapshot_take_argv(g, "pre-fuzz")[-2:] == ["take", "pre-fuzz"]
+    assert virtualbox.snapshot_restore_argv(g, "pre-fuzz")[-2:] == ["restore", "pre-fuzz"]
+
+
+def test_backend_snapshot_default_is_noop():
+    # KVM hat keine Snapshot-Unterstuetzung -> leere Schrittliste.
+    assert get_backend("kvm", runner=RecordingRunner()).snapshot(_guest(), "s") == []
 
 
 def test_orchestrate_builds_seed_and_attaches_it(tmp_path):
@@ -231,3 +315,27 @@ def test_orchestrate_dry_run_writes_no_files(tmp_path):
     )
     assert not out.exists()                     # keine echten Dateien im Dry-Run
     assert any(c[0] == "genisoimage" for c in runner.calls)  # aber im Plan
+
+
+def test_orchestrate_takes_snapshot_when_enabled(tmp_path):
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    orchestrate(
+        backend, _guest(), ToolPipeline(), runner,
+        project_root=".", results_dir=str(tmp_path / "out"), snapshot=True,
+    )
+    assert any("snapshot" in c and "pre-fuzz" in c for c in runner.calls)
+
+
+def test_orchestrate_injects_driver_script(tmp_path):
+    script = tmp_path / "drv.sh"
+    script.write_text("echo build-driver\n", encoding="utf-8")
+    out = tmp_path / "out"
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    orchestrate(
+        backend, _guest(), ToolPipeline(), runner,
+        project_root=".", results_dir=str(out), driver_script=str(script),
+    )
+    ud = (out / "user-data").read_text(encoding="utf-8")
+    assert "runcmd:" in ud and "/opt/kvr-driver-setup.sh" in ud

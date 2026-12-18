@@ -13,6 +13,7 @@ zum Host passen (auf x86_64-VirtualBox ein amd64-Image).
 
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 
 # Platzhalter, falls kein echter Public-Key vorliegt (z.B. im --dry-run).
@@ -33,10 +34,17 @@ def render_user_data(
     username: str,
     ssh_pubkey: str,
     packages: tuple[str, ...] = DEFAULT_PACKAGES,
+    write_files: list[tuple[str, str]] | None = None,
+    runcmd: list[str] | None = None,
 ) -> str:
-    """``#cloud-config``: Nutzer mit SSH-Key + passwortloses sudo + Pakete."""
+    """``#cloud-config``: Nutzer mit SSH-Key + passwortloses sudo + Pakete.
+
+    ``write_files`` (Pfad, Inhalt) werden base64-kodiert eingebettet (robust
+    gegenueber Sonderzeichen), ``runcmd`` sind Shell-Zeilen fuer den ersten Boot
+    – z.B. um einen Zieltreiber zu bauen/laden.
+    """
     pkg_lines = "\n".join(f"  - {p}" for p in packages)
-    return (
+    out = (
         "#cloud-config\n"
         f"hostname: {username}-vm\n"
         "ssh_pwauth: false\n"
@@ -52,17 +60,57 @@ def render_user_data(
         "packages:\n"
         f"{pkg_lines}\n"
     )
+    if write_files:
+        out += "write_files:\n"
+        for path, content in write_files:
+            b64 = base64.b64encode(content.encode("utf-8")).decode("ascii")
+            out += (
+                f"  - path: {path}\n"
+                "    permissions: '0755'\n"
+                "    encoding: b64\n"
+                f"    content: {b64}\n"
+            )
+    if runcmd:
+        out += "runcmd:\n"
+        for cmd in runcmd:
+            out += f"  - {cmd}\n"
+    return out
 
 
 def render_meta_data(instance_id: str) -> str:
     return f"instance-id: {instance_id}\nlocal-hostname: {instance_id}\n"
 
 
-def genisoimage_argv(user_data: str, meta_data: str, out: str) -> list[str]:
+def render_network_config() -> str:
+    """NoCloud ``network-config`` (v2): DHCP auf allen en*/eth*-Interfaces.
+
+    Noetig, weil cloud-init die NIC sonst ``unmanaged`` laesst (kein DHCP, kein
+    Netz) – der Gast ist dann nicht per SSH erreichbar. Mit VirtualBox ausserdem
+    einen **virtio-net**-Adapter nutzen (der e1000-Default fehlt im schlanken
+    genericcloud-Image, dann gibt es gar keine Schnittstelle).
+    """
+    return (
+        "version: 2\n"
+        "ethernets:\n"
+        "  zz-all-en:\n"
+        "    match: {name: \"en*\"}\n"
+        "    dhcp4: true\n"
+        "  zz-all-eth:\n"
+        "    match: {name: \"eth*\"}\n"
+        "    dhcp4: true\n"
+    )
+
+
+def genisoimage_argv(
+    user_data: str, meta_data: str, out: str, network_config: str | None = None
+) -> list[str]:
     """``genisoimage``-Kommandozeile fuer die NoCloud-Seed-ISO (Label cidata)."""
+    files = [user_data, meta_data]
+    if network_config:
+        files.append(network_config)
     return [
         "genisoimage", "-output", out, "-volid", "cidata",
-        "-joliet", "-rock", user_data, meta_data,
+        "-joliet", "-rock", *files,
     ]
 
 
@@ -72,12 +120,22 @@ def write_seed_files(
     ssh_pubkey: str,
     instance_id: str,
     packages: tuple[str, ...] = DEFAULT_PACKAGES,
-) -> tuple[str, str]:
-    """user-data/meta-data in ``seed_dir`` schreiben. Liefert deren Pfade."""
+    write_files: list[tuple[str, str]] | None = None,
+    runcmd: list[str] | None = None,
+) -> tuple[str, str, str]:
+    """user-data/meta-data/network-config in ``seed_dir`` schreiben.
+
+    Liefert deren Pfade (user-data, meta-data, network-config).
+    """
     d = Path(seed_dir)
     d.mkdir(parents=True, exist_ok=True)
     ud = d / "user-data"
     md = d / "meta-data"
-    ud.write_text(render_user_data(username, ssh_pubkey, packages), encoding="utf-8")
+    nc = d / "network-config"
+    ud.write_text(
+        render_user_data(username, ssh_pubkey, packages, write_files, runcmd),
+        encoding="utf-8",
+    )
     md.write_text(render_meta_data(instance_id), encoding="utf-8")
-    return str(ud), str(md)
+    nc.write_text(render_network_config(), encoding="utf-8")
+    return str(ud), str(md), str(nc)

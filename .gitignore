@@ -27,6 +27,7 @@ config/config.yaml
 # VM-Orchestrierung: grosse Images und Lauf-Artefakte NIE committen.
 /iso/
 /vm-results/
+/kvr.tar.gz
 *.iso
 *.qcow2
 *.vdi
