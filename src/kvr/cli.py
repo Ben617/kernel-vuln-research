@@ -116,9 +116,10 @@ def triage(
     table.add_column("ID", style="cyan")
     table.add_column("OS")
     table.add_column("Severity", style="magenta")
+    table.add_column("Exploitability", style="yellow")
     table.add_column("Dedup-Hash")
     for c in crashes:
-        table.add_row(c.id, c.os, c.severity, c.dedup_hash)
+        table.add_row(c.id, c.os, c.severity, c.exploitability, c.dedup_hash)
     console.print(table)
 
 

@@ -21,6 +21,10 @@ import ctypes
 import logging
 import os
 from collections.abc import Sequence
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    import mmap
 
 log = logging.getLogger("kvr.kcov")
 
@@ -61,7 +65,7 @@ class KcovTracer:
         self.cover_size = cover_size
         self.path = path
         self.fd = -1
-        self._mm = None
+        self._mm: mmap.mmap | None = None
         self._cover: ctypes.Array | None = None
         self.enabled = False
 
@@ -108,7 +112,9 @@ class KcovTracer:
         """Die seit dem letzten Reset erfassten PCs als Menge zurueckgeben."""
         if self._cover is None:
             return frozenset()
-        return frozenset(extract_pcs(self._cover))
+        # ctypes.Array ist zur Laufzeit index-/laengenfaehig, in den Typ-Stubs
+        # aber nicht als Sequence deklariert -> fuer mypy explizit casten.
+        return frozenset(extract_pcs(cast("Sequence[int]", self._cover)))
 
     def disable(self) -> None:
         if self.fd >= 0 and self.enabled:

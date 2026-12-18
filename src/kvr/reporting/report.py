@@ -18,6 +18,7 @@ _TEMPLATE = """# Vulnerability Report – {crash_id}
 - **Datum:** {date}
 - **Betroffenes OS / Ziel:** {os} – {target}
 - **Severity (vorlaeufig):** {severity}
+- **Exploitability (Heuristik):** {exploitability}
 - **Dedup-Hash:** `{dedup}`
 
 ## Engagement / Autorisierung
@@ -66,6 +67,7 @@ def render_report(crash: Crash, engagement: EngagementConfig) -> str:
         os=crash.os,
         target=crash.target,
         severity=crash.severity,
+        exploitability=crash.exploitability,
         dedup=crash.dedup_hash or "n/a",
         eng_name=engagement.name,
         eng_auth=engagement.authorization,

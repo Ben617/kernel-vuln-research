@@ -27,6 +27,7 @@ import errno
 import logging
 import os
 import sys
+from typing import Any
 
 from kvr.targets.base import ExecResult, Target
 
@@ -91,7 +92,9 @@ class _Timeout:
     def __init__(self, seconds: float) -> None:
         self.seconds = seconds
         self._armed = False
-        self._old = None
+        # Vorheriger SIGALRM-Handler (Rueckgabe von signal.signal); Typ ist der
+        # plattformabhaengige _HANDLER-Union -> Any genuegt hier.
+        self._old: Any = None
 
     def __enter__(self) -> _Timeout:
         import signal

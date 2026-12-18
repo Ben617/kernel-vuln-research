@@ -1,12 +1,16 @@
-"""Crash-Analyse: Deduplizierung und Severity-Einstufung.
+"""Crash-Analyse: Deduplizierung, Severity- und Exploitability-Einstufung.
 
-Die aktuelle Heuristik ist bewusst einfach und gut dokumentiert, damit sie
-spaeter durch echte Verfahren ersetzt werden kann:
+Die Heuristiken sind bewusst einfach und gut dokumentiert, damit sie spaeter
+durch echte Verfahren (Symbolisierung, Taint-Analyse) ersetzt werden koennen:
 
-* **Dedup**: Hash ueber eine normalisierte Fehlersignatur (z.B. oberste
-  Stack-Frames aus KASAN/Bugcheck-Ausgabe). Hier vorerst ueber die Ausgabe.
-* **Severity**: Schluesselwort-Matching (write-after-free > read, double-free,
-  GPF, NULL-deref ...). Platzhalter fuer eine spaetere Exploitability-Analyse.
+* **Dedup (Stack-Hashing)**: Aus der Kernel-Ausgabe werden die obersten
+  Stack-Frames (Funktionssymbole) extrahiert und gehasht. Zwei Abstuerze mit
+  demselben Aufrufpfad – aber unterschiedlichen Adressen/Zahlen – bekommen so
+  denselben Hash. Fehlen Frames, wird auf eine normalisierte Gesamtsignatur
+  zurueckgefallen.
+* **Severity**: Schluesselwort-Matching (write-after-free > OOB > GPF > ...).
+* **Exploitability**: grobe ``!exploitable``-aehnliche Einstufung in
+  EXPLOITABLE / PROBABLY_EXPLOITABLE / PROBABLY_NOT_EXPLOITABLE / UNKNOWN.
 """
 
 from __future__ import annotations
@@ -29,6 +33,38 @@ _SEVERITY_RULES: list[tuple[str, str]] = [
     (r"warning|info|soft lockup", "low"),
 ]
 
+# !exploitable-aehnliche Einstufung. Reihenfolge = Prioritaet (erste Regel gewinnt).
+_EXPLOIT_RULES: list[tuple[str, str]] = [
+    # Schreibender Speicherfehler oder direkte Kontrollfluss-Uebernahme.
+    (
+        r"use[- ]after[- ]free|double[- ]free|write of size|"
+        r"out[- ]of[- ]bounds write|write-?what-?where|"
+        r"corrupt(ed)? (stack|return address)|bad (rip|pc)|"
+        r"control(led)? (flow|call|jump)",
+        "EXPLOITABLE",
+    ),
+    # Speicherverletzung ohne klaren Schreibzugriff / Ausnahmen mit Potenzial.
+    (
+        r"out[- ]of[- ]bounds|read of size|heap[- ]overflow|stack[- ]overflow|"
+        r"general protection fault|gpf|invalid opcode|bug_on|bugcheck",
+        "PROBABLY_EXPLOITABLE",
+    ),
+    # Typischerweise nur DoS.
+    (
+        r"null[- ]?(ptr|pointer) deref|divide[- ]by[- ]zero|division by zero|"
+        r"soft lockup|hung task|deadlock|timeout|warning",
+        "PROBABLY_NOT_EXPLOITABLE",
+    ),
+]
+
+# Muster fuer Stack-Frames in Kernel-/Bugcheck-Ausgaben. In Textreihenfolge
+# ausgewertet, damit die Signatur dem Aufrufpfad von oben nach unten folgt.
+_FRAME_RE = re.compile(
+    r"\bin\s+([A-Za-z_]\w*)"            # "... in demo_ioctl_handler"
+    r"|([A-Za-z_]\w*![A-Za-z_][\w:]*)"  # Windows: "mydriver!DispatchIoctl"
+    r"|([A-Za-z_]\w*)\+0x[0-9a-fA-F]+"  # "demo_ioctl_handler+0x1a/0x30" / RIP-Zeile
+)
+
 
 def classify_severity(text: str) -> str:
     low = text.lower()
@@ -38,17 +74,48 @@ def classify_severity(text: str) -> str:
     return "unknown"
 
 
+def classify_exploitability(text: str) -> str:
+    """Grobe Exploitability-Heuristik (``!exploitable``-aehnlich)."""
+    low = text.lower()
+    for pattern, verdict in _EXPLOIT_RULES:
+        if re.search(pattern, low):
+            return verdict
+    return "UNKNOWN"
+
+
+def extract_frames(text: str, limit: int = 5) -> list[str]:
+    """Die obersten Stack-Frame-Symbole aus der Ausgabe lesen (dedupliziert)."""
+    frames: list[str] = []
+    for m in _FRAME_RE.finditer(text):
+        sym = (m.group(1) or m.group(2) or m.group(3) or "").lower()
+        if sym and sym not in frames:
+            frames.append(sym)
+            if len(frames) >= limit:
+                break
+    return frames
+
+
 def _signature(crash: Crash) -> str:
-    """Normalisierte Signatur fuer die Deduplizierung."""
-    # Adressen/Hex-Werte entfernen, damit gleiche Bugs denselben Hash bekommen.
-    norm = re.sub(r"0x[0-9a-fA-F]+", "0xADDR", crash.output.lower())
-    norm = re.sub(r"\d{3,}", "N", norm)
-    return f"{crash.os}|{norm}"
+    """Normalisierte Signatur fuer die Deduplizierung (Stack-Hashing).
+
+    Bevorzugt die obersten Stack-Frames; ohne erkennbare Frames wird die ganze
+    Ausgabe normalisiert (Adressen/grosse Zahlen entfernt), damit gleiche Bugs
+    denselben Hash bekommen.
+    """
+    frames = extract_frames(crash.output)
+    if frames:
+        basis = "frames:" + "|".join(frames)
+    else:
+        norm = re.sub(r"0x[0-9a-fA-F]+", "0xADDR", crash.output.lower())
+        norm = re.sub(r"\d{3,}", "N", norm)
+        basis = "raw:" + norm
+    return f"{crash.os}|{basis}"
 
 
 def analyze(crash: Crash) -> Crash:
-    """Einen einzelnen Crash einstufen (setzt severity + dedup_hash)."""
+    """Einen einzelnen Crash einstufen (severity + exploitability + dedup_hash)."""
     crash.severity = classify_severity(crash.output)
+    crash.exploitability = classify_exploitability(crash.output)
     crash.dedup_hash = hashlib.sha1(_signature(crash).encode()).hexdigest()[:16]
     return crash
 

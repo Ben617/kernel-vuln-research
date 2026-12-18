@@ -35,11 +35,17 @@ import sys
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from kvr.targets.base import ExecResult, Target
 from kvr.targets.linux import decode_syscall_args  # reine Funktion, plattformneutral
 
 log = logging.getLogger("kvr.target.windows")
+
+# ctypes' Windows-only Attribute (WinDLL/WinError/get_last_error) existieren in
+# den Typ-Stubs nur unter Windows. Ueber dieses Any-Alias bleibt die Datei auch
+# mit `mypy` auf Linux pruefbar, ohne plattformabhaengige `# type: ignore`.
+_ct: Any = ctypes
 
 # -- Win32-Konstanten ------------------------------------------------------
 GENERIC_READ = 0x80000000
@@ -145,8 +151,8 @@ class WindowsTarget(Target):
         self.timeout_s: float = float(self.config.fuzzing.timeout_s)
 
         self._handle: int | None = None
-        self._k32 = None
-        self._ntdll = None
+        self._k32: Any = None
+        self._ntdll: Any = None
 
         self._watcher: MinidumpWatcher | None = None
         if wc.watch_minidumps:
@@ -159,11 +165,11 @@ class WindowsTarget(Target):
                     "interface=ioctl benoetigt 'target.windows.driver_symlink' "
                     r"(z.B. \\.\MyDriver)."
                 )
-            self._k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            self._k32 = _ct.WinDLL("kernel32", use_last_error=True)
             self._configure_k32()
             self._open_device()
         elif self.interface == "syscall":
-            self._ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
+            self._ntdll = _ct.WinDLL("ntdll", use_last_error=True)
             if not self.allowed_syscalls:
                 raise RuntimeError(
                     "interface=syscall erfordert die Positivliste "
@@ -205,7 +211,7 @@ class WindowsTarget(Target):
             None,
         )
         if handle in (None, 0, _INVALID_HANDLE):
-            err = ctypes.get_last_error()
+            err = _ct.get_last_error()
             raise RuntimeError(
                 f"CreateFileW({self.symlink}) fehlgeschlagen: WinError {err}. "
                 "Treiber geladen? Als Administrator ausfuehren?"
@@ -271,7 +277,7 @@ class WindowsTarget(Target):
             outbuf, len(outbuf), ctypes.byref(returned), None,
         )
         if not ok:
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise _ct.WinError(_ct.get_last_error())
         return f"ioctl code=0x{code:x} inlen={len(data)} ret={returned.value}"
 
     def _do_syscall(self, payload: bytes) -> str:

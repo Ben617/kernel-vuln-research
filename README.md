@@ -6,10 +6,14 @@ Modulares Python-Grundgeruest fuer die **autorisierte** Suche nach Schwachstelle
 in Linux- und Windows-Kerneln (Bug-Bounty / Responsible Disclosure / Research im
 eigenen Labor).
 
-Das Projekt liefert die **Infrastruktur** – Orchestrierung, Target-Abstraktion,
-Fuzzing-Schleife, Crash-Triage und Report-Erzeugung. Die eigentliche Logik
-(Mutatoren, Target-Anbindung, Severity-Regeln) ist als klar markierte Stubs
-angelegt und wird schrittweise ausgefuellt.
+Das Projekt liefert die komplette **Infrastruktur** – Orchestrierung,
+Target-Abstraktion, Fuzzing-Schleife, Crash-Triage und Report-Erzeugung.
+Die Linux- und Windows-Targets (ioctl / syscall / procfs bzw.
+DeviceIoControl / ntdll), coverage-gefuehrtes Fuzzing ueber KCOV,
+struktur-bewusste Mutation mit Dictionary, die coverage-basierte
+Korpus-Priorisierung und ein simuliertes Demo-Target sind real implementiert
+und durch Tests abgedeckt. Die noch offenen Punkte stehen unter
+[Roadmap](#roadmap--naechste-schritte).
 
 > ⚠️ **Rechtliches & Scope.** Setze dieses Werkzeug ausschliesslich gegen Systeme
 > ein, die dir gehoeren, oder fuer die du eine **ausdrueckliche, schriftliche
@@ -41,15 +45,27 @@ src/kvr/
 │   └── corpus.py     # Korpus-/Seed-Verwaltung (+ Coverage-Sidecars)
 ├── triage/
 │   ├── crash.py      # Crash-Datenmodell
-│   └── analyzer.py   # Dedup + Severity-Einstufung
+│   └── analyzer.py   # Dedup (Stack-Hashing) + Severity + Exploitability
 └── reporting/
     └── report.py     # Markdown-Report fuer die Einreichung
 ```
 
 ## Installation
 
+Linux / macOS (bash):
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+> Auf Debian/Ubuntu ist ggf. vorher `sudo apt install python3-venv` noetig,
+> damit `python3 -m venv` ein funktionierendes `pip` mitbringt.
+
+Windows (PowerShell):
+
 ```powershell
-cd D:\kernel-vuln-research
 py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
@@ -57,24 +73,24 @@ pip install -e ".[dev]"
 
 ## Schnellstart
 
-```powershell
-# Konfiguration anlegen
-copy config\config.example.yaml config\config.yaml
+```bash
+# Konfiguration anlegen (Windows: 'copy' statt 'cp')
+cp config/config.example.yaml config/config.yaml
 
 # Verfuegbare Ziele auflisten
 kvr targets
 
 # Demo: simulierter verwundbarer Treiber – findet den eingebauten Bug ohne VM
-kvr fuzz --os demo --iterations 20000
+kvr fuzz --os demo --coverage --iterations 20000
 
-# Trockenlauf der Fuzzing-Schleife (Stub-Target, keine echten Syscalls)
-kvr fuzz --os linux --iterations 100 --dry-run
+# Trockenlauf der Fuzzing-Schleife (Stub-Target, keine echte Kernel-Interaktion)
+kvr fuzz --os stub --iterations 100 --dry-run
 
 # Crash-Verzeichnis triagieren
 kvr triage
 
 # Report aus einem Crash erzeugen
-kvr report --crash crashes\<id>.json
+kvr report --crash crashes/<id>.json
 
 # Korpus nach laengeren Laeufen minimieren
 kvr minimize
@@ -85,10 +101,10 @@ Fuer echtes Fuzzing gegen einen Treiber in einer VM: siehe
 
 ## Entwicklung
 
-```powershell
-pytest            # Tests
-ruff check src    # Lint
-mypy src          # Typpruefung
+```bash
+pytest                # Tests
+ruff check src tests  # Lint (wie in der CI)
+mypy src              # statische Typpruefung
 ```
 
 ## Linux-Target
@@ -164,6 +180,12 @@ kvr fuzz --os windows --iterations 100000
 
 ## Roadmap / naechste Schritte
 
-- Windows-Coverage via WinAFL/kAFL anbinden.
-- `triage/analyzer.py`: Stack-Hashing, Exploitability-Heuristik (!exploitable-aehnlich).
+- Windows-Coverage via WinAFL (DynamoRIO) / kAFL (Intel PT) anbinden – fuer
+  Windows gibt es kein KCOV-Pendant, daher ist coverage-gefuehrtes Fuzzing dort
+  nur ueber externe Tracer moeglich.
 - Optional: Anbindung bestehender Fuzzer (syzkaller, kAFL) statt Eigenimplementierung.
+
+Erledigt: `triage/analyzer.py` dedupliziert ueber **Stack-Hashing** (die obersten
+Funktionssymbole statt der ganzen Ausgabe) und liefert eine `!exploitable`-aehnliche
+**Exploitability-Einstufung** (EXPLOITABLE / PROBABLY_EXPLOITABLE /
+PROBABLY_NOT_EXPLOITABLE / UNKNOWN), die in Triage-Tabelle und Report erscheint.

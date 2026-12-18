@@ -20,6 +20,7 @@ class Crash:
 
     # von der Analyse gesetzt
     severity: str = "unknown"
+    exploitability: str = "UNKNOWN"
     dedup_hash: str = ""
 
     @classmethod
