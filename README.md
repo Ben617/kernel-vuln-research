@@ -99,6 +99,13 @@ kvr minimize
 Fuer echtes Fuzzing gegen einen Treiber in einer VM: siehe
 [docs/VM-SETUP.md](docs/VM-SETUP.md).
 
+Konkrete Leitfaeden:
+
+- **Stufe A** – scharfer Lauf gegen den Uebungstreiber `kvr_vuln` (Schritt fuer
+  Schritt): [docs/stufe-a-setup.md](docs/stufe-a-setup.md).
+- **Stufe B** – gegen echten Kernel-Code (Plan, Vorlagen, offene Schritte):
+  [docs/stufe-b-plan.md](docs/stufe-b-plan.md).
+
 ## Entwicklung
 
 ```bash

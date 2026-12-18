@@ -87,8 +87,10 @@ kvr triage
 kvr report --crash crashes\<id>.json
 ```
 
-Fuer Windows gibt es (noch) kein KCOV-Pendant – coverage-gefuehrtes Fuzzing
-liesse sich ueber **WinAFL** (DynamoRIO) oder **kAFL** (Intel PT) nachruesten.
+Fuer Windows gibt es kein KCOV; coverage-gefuehrtes Fuzzing laeuft ueber einen
+externen Tracer: `WindowsTargetConfig.coverage_backend: winafl` liest
+DynamoRIO-**drcov**-Dateien ein (kAFL/Intel-PT als externer Pfad). Einrichtung
+des Harness siehe [../virtualisation/scripts/winafl-harness.md](../virtualisation/scripts/winafl-harness.md).
 
 ## Korpus pflegen
 

@@ -1,0 +1,66 @@
+# VORLAGE fuer Stufe B: echtes Linux-Kernel-Fuzzing gegen einen AUTORISIERTEN
+# Zieltreiber (nicht den Uebungstreiber kvr_vuln).
+#
+# Kopiere diese Datei nach config/config.yaml und passe die mit <...> markierten
+# Stellen an. Der Fuzzer entdeckt die Angriffsflaeche NICHT selbst — du traegst
+# sie hier ein (Geraet, ioctl-Codes, erlaubte Syscalls).
+#
+# ⚠️ Nur in einer isolierten KASAN/KCOV-VM und nur gegen Ziele, fuer die eine
+#    Autorisierung vorliegt (eigener Treiber, Bug-Bounty-Scope, Forschungsobjekt).
+#    Der Scope unter engagement landet in jedem Report — fuelle ihn ehrlich aus.
+
+engagement:
+  name: "<engagement-name>"
+  authorization: "<woher kommt die Erlaubnis? z.B. Bug-Bounty-Programm XY, Ticket #123>"
+  scope_notes: "<genaues Ziel, erlaubte Grenzen, Ansprechpartner>"
+
+paths:
+  workdir: "workdir"
+  corpus: "corpus"
+  crashes: "crashes"
+  reports: "reports/out"
+
+logging:
+  level: "INFO"
+  file: "kvr.log"
+
+target:
+  os: "linux"
+  linux:
+    # interface: wie wird das Ziel angesprochen?
+    #   ioctl   -> ioctl(2) gegen ein Geraet (device)
+    #   procfs  -> write(2) gegen einen /proc- oder /sys-Knoten (device)
+    #   syscall -> direkte Syscalls (nur die in allowed_syscalls!)
+    interface: "ioctl"
+
+    # Geraete-Knoten des Zieltreibers (bei interface ioctl/procfs Pflicht).
+    device: "</dev/dein-treiber>"
+
+    # Bekannte ioctl-Request-Codes des Treibers als Dezimalzahlen.
+    # Diese Codes findest du aus Header/Quellen/Reverse-Engineering des Treibers.
+    # Das erste Payload-Byte waehlt den Code aus dieser Liste; der Rest ist das
+    # ioctl-Argument. Je genauer diese Liste, desto weniger Leerlauf.
+    ioctl_requests: []   # z.B. [3221512195, 3221512199]
+
+    # Nur fuer interface: syscall — PFLICHT-Positivliste von Syscall-Nummern.
+    # Aus Sicherheitsgruenden wird NICHTS aufgerufen, was hier nicht steht.
+    allowed_syscalls: []
+
+    kmsg: true           # KASAN-Reports via /dev/kmsg lesen (als root)
+
+fuzzing:
+  seed: 0
+  iterations: 0          # 0 = unbegrenzt (fuer echte Ziele realistisch)
+  timeout_s: 5
+  max_input_size: 4096
+
+  coverage: true         # KCOV-Coverage (braucht KCOV-Kernel + root)
+  kcov_size: 65536
+
+  # Optionale Dictionary-Datei mit "interessanten" Tokens fuer dieses Ziel
+  # (Magic-Werte, Groessen, Typ-Felder). Siehe dicts/example-ioctl.txt.
+  dict_path: "dicts/<ziel>.txt"
+
+triage:
+  dedup: true
+  min_severity: "low"

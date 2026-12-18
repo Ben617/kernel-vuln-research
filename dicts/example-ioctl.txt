@@ -1,0 +1,26 @@
+# Beispiel-Dictionary fuer ein ioctl-Ziel.
+#
+# Format (siehe src/kvr/fuzzing/dictionary.py -> parse_token):
+#   - ein Token je Zeile; '#' und Leerzeilen werden ignoriert
+#   - 0x....   -> 4-Byte-Ganzzahl, little-endian (z.B. Laengen, Flags, Codes)
+#   - "text"   -> die Bytes des Strings (UTF-8)
+#   - sonst    -> Hex-Bytes, z.B.  de ad be ef  (ohne 0x, beliebige Laenge)
+#
+# Trage hier zielspezifische "interessante" Werte ein: ioctl-Codes, Magic-Zahlen,
+# Struktur-Groessen, Typ-/Flag-Felder. Grenzwert-Ganzzahlen (0, 1, 0x7fffffff,
+# 0xffffffff ...) liefert der Mutator bereits selbst — hier gehoert das rein,
+# was NUR dieses Ziel kennt.
+
+# --- ioctl-Request-Codes (Beispielwerte, durch echte ersetzen) ---
+0x4b01
+0x4b02
+
+# --- typische Laengen-/Groessenfelder rund um Puffergrenzen ---
+0x40
+0x41
+0x1000
+0x1001
+
+# --- Magic-Bytes / Header, die der Treiber prueft (Beispiel) ---
+deadbeef
+"KVR0"
