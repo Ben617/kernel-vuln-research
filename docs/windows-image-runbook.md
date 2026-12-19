@@ -12,21 +12,25 @@ herstellen und die Kette real durchspielen.
 ## 0. Zutaten (vorhanden)
 
 - `iso/Win10_22H2_English_x64v1.iso` — Installationsmedium.
-- `iso/winprov.flp` — Antwortdatei als **Diskette** (autounattend.xml +
-  win-provision.ps1). Windows Setup durchsucht `A:\` schon in der fruehen
-  WinPE-Phase zuverlaessig; eine zweite DVD oft nicht -> sonst bleibt Setup bei
-  der Sprach-/Regionsauswahl stehen. Neu bauen falls noetig:
+- `iso/Win10_22H2_auto.iso` — **Installations-ISO mit eingebetteter
+  `/Autounattend.xml`**. Das ist der entscheidende Punkt: Windows Setup liest die
+  Antwortdatei zuverlaessig nur aus der Wurzel der Installations-ISO (und nicht
+  von einer Diskette oder zweiten DVD in der fruehen WinPE-Phase -> sonst bleibt
+  Setup bei der Sprach-/Regionsauswahl stehen). Bauen (braucht `xorriso`, da
+  `install.wim` > 4 GiB das genisoimage-Limit sprengt):
   ```bash
-  dd if=/dev/zero of=iso/winprov.flp bs=512 count=2880 status=none
-  mformat -i iso/winprov.flp -f 1440 ::
-  mcopy -i iso/winprov.flp iso/winprov-media/autounattend.xml ::/autounattend.xml
-  mcopy -i iso/winprov.flp iso/winprov-media/win-provision.ps1 ::/win-provision.ps1
+  mkdir -p iso/win10-src
+  7z x iso/Win10_22H2_English_x64v1.iso -oiso/win10-src/ -y
+  cp iso/winprov-media/Autounattend.xml iso/win10-src/Autounattend.xml
+  xorriso -as mkisofs -iso-level 3 -R -J -joliet-long -D \
+    -V CCCOMA_X64FRE_EN-US_DV9 \
+    -b boot/etfsboot.com -no-emul-boot -boot-load-size 8 \
+    -eltorito-alt-boot -e efi/microsoft/boot/efisys.bin -no-emul-boot \
+    -o iso/Win10_22H2_auto.iso iso/win10-src/
   ```
-- `iso/winprov.iso` — dieselben Dateien zusaetzlich als CD (Fallback + liefert
-  win-provision.ps1 beim Erststart). Neu bauen:
-  ```bash
-  genisoimage -J -r -V KVRPROV -o iso/winprov.iso iso/winprov-media/
-  ```
+- `iso/winprov.iso` / `iso/winprov.flp` — liefern `win-provision.ps1` beim
+  Erststart (die eingebettete Autounattend.xml sucht sie auf allen Laufwerken).
+  Neu bauen: `genisoimage -J -r -V KVRPROV -o iso/winprov.iso iso/winprov-media/`.
 - `~/.ssh/kvr_vm` / `~/.ssh/kvr_vm.pub` — Labor-SSH-Key.
 
 ## 1. Build-VM anlegen + Installation starten (W1)

@@ -16,7 +16,10 @@
 set -euo pipefail
 
 VM="${VM:-kvr-win-build}"
-WIN_ISO="${WIN_ISO:-iso/Win10_22H2_English_x64v1.iso}"
+# Auto-ISO mit eingebetteter /Autounattend.xml (Windows Setup durchsucht die
+# Installations-ISO-Wurzel zuverlaessig; Diskette/zweite DVD werden in der fruehen
+# WinPE-Phase oft nicht gelesen). Bauen: siehe docs/windows-image-runbook.md.
+WIN_ISO="${WIN_ISO:-iso/Win10_22H2_auto.iso}"
 PROV_ISO="${PROV_ISO:-iso/winprov.iso}"
 PROV_FLP="${PROV_FLP:-iso/winprov.flp}"
 DISK="${DISK:-iso/windows10.vmdk}"
