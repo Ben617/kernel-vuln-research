@@ -13,16 +13,24 @@ herstellen und die Kette real durchspielen.
 
 - `iso/Win10_22H2_English_x64v1.iso` — Installationsmedium.
 - `iso/Win10_22H2_auto.iso` — **Installations-ISO mit eingebetteter
-  `/Autounattend.xml`**. Das ist der entscheidende Punkt: Windows Setup liest die
-  Antwortdatei zuverlaessig nur aus der Wurzel der Installations-ISO (und nicht
-  von einer Diskette oder zweiten DVD in der fruehen WinPE-Phase -> sonst bleibt
-  Setup bei der Sprach-/Regionsauswahl stehen). Bauen (braucht `xorriso`, da
-  `install.wim` > 4 GiB das genisoimage-Limit sprengt):
+  `/Autounattend.xml`**. Zwei Punkte sind entscheidend:
+  1. Windows Setup liest die Antwortdatei zuverlaessig nur aus der **Wurzel der
+     Installations-ISO** (Diskette/zweite DVD werden in der fruehen WinPE-Phase
+     nicht gelesen -> Setup bleibt sonst bei der Sprach-/Regionsauswahl stehen).
+  2. Die ISO muss **UDF** enthalten, sonst findet `etfsboot.com` beim Booten das
+     `bootmgr` nicht (`CDBOOT: Couldn't find BOOTMGR`). `genisoimage -udf` kann
+     UDF, hat aber ein 4-GiB-Limit -> `install.wim` (4,83 GB) vorher mit `wimlib`
+     in `install.swm`-Teile splitten (Setup liest sie automatisch). xorriso
+     scheidet aus, da es kein UDF schreibt.
+
+  Bauen (braucht `7z`, `wimtools`, `genisoimage`):
   ```bash
   mkdir -p iso/win10-src
   7z x iso/Win10_22H2_English_x64v1.iso -oiso/win10-src/ -y
   cp iso/winprov-media/Autounattend.xml iso/win10-src/Autounattend.xml
-  xorriso -as mkisofs -iso-level 3 -R -J -joliet-long -D \
+  wimsplit iso/win10-src/sources/install.wim iso/win10-src/sources/install.swm 3800
+  rm iso/win10-src/sources/install.wim
+  genisoimage -udf -J -joliet-long -r -D -relaxed-filenames \
     -V CCCOMA_X64FRE_EN-US_DV9 \
     -b boot/etfsboot.com -no-emul-boot -boot-load-size 8 \
     -eltorito-alt-boot -e efi/microsoft/boot/efisys.bin -no-emul-boot \
