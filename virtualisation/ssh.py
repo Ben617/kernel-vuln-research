@@ -14,10 +14,18 @@ from collections.abc import Callable, Sequence
 from virtualisation.base import CmdResult, GuestConfig, Runner
 
 # Gemeinsame SSH-Optionen: keine Host-Key-Abfrage (Wegwerf-VM, wechselnde Keys).
+# ServerAlive*: Ein Kernel-Ziel wie HEVD toetet beim Treffer die ganze VM
+# (Bugcheck + Reboot). Die SSH-Sitzung des gerade laufenden Fuzz-Kommandos bleibt
+# dann "tot, aber offen" -> ohne Keepalive wuerde der Client ewig warten. Mit
+# 15s * 4 bricht ein totes Kommando nach ~60s ab, der Orchestrator kommt zum
+# Bergen des Minidumps. Bei lebender VM beantwortet sshd die Keepalives, ein
+# langer (stiller) Fuzz-Lauf wird also NICHT faelschlich getrennt.
 _SSH_OPTS = [
     "-o", "StrictHostKeyChecking=no",
     "-o", "UserKnownHostsFile=/dev/null",
     "-o", "ConnectTimeout=5",
+    "-o", "ServerAliveInterval=15",
+    "-o", "ServerAliveCountMax=4",
 ]
 
 

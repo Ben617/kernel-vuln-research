@@ -525,6 +525,14 @@ def orchestrate(
     else:
         ok_run = record(ssh.run_in_guest(guest, runner, remote_setup_script(pipeline)))
 
+    # 4b) Windows: ein HEVD-Bugcheck startet die VM per Reboot neu -> die
+    #     SSH-Sitzung des Fuzz-Kommandos ist dann weg. Vor dem Bergen warten, bis
+    #     der Gast nach dem Reboot wieder per SSH erreichbar ist, sonst scheitert
+    #     das copy_out der Minidumps. Gab es keinen Crash, laeuft der Gast noch und
+    #     wait_for_ssh kehrt beim ersten Versuch zurueck.
+    if is_win and not dry_run:
+        ssh.wait_for_ssh(guest, runner, sleep=ssh_sleep)
+
     # 5) Ergebnisse zurueckholen (auch bei Fehlschlag versuchen).
     if not dry_run:
         Path(results_dir).mkdir(parents=True, exist_ok=True)
