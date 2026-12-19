@@ -112,9 +112,24 @@ class FuzzEngine:
         seeds = self.target.seed_inputs()
         if seeds:
             self.corpus.seed(seeds)
+        # Zusaetzlich von Hand gebaute Start-Eingaben aus seed_dir (versioniert,
+        # z.B. seeds/hevd/) – gueltige Aufrufe je Ziel, die der Mutator weitertreibt.
+        file_seeds = self._seed_dir_inputs()
+        if file_seeds:
+            self.corpus.seed(file_seeds)
         if len(self.corpus) == 0:
             # Mindestens eine Start-Eingabe, damit die Mutation etwas hat.
             self.corpus.add(self.mutator.random_bytes())
+
+    def _seed_dir_inputs(self) -> list[bytes]:
+        """``*.bin``-Start-Eingaben aus ``config.seed_dir`` laden (falls gesetzt)."""
+        if not self.config.seed_dir:
+            return []
+        seed_dir = Path(self.config.seed_dir)
+        if not seed_dir.is_dir():
+            log.warning("seed_dir %s nicht gefunden – uebersprungen.", seed_dir)
+            return []
+        return [p.read_bytes() for p in sorted(seed_dir.glob("*.bin"))]
 
     def _loop(self) -> None:
         entries = self.corpus.load_entries() or [CorpusEntry(data=b"\x00")]

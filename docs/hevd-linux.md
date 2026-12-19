@@ -61,6 +61,12 @@ Die Linux-`.c` dispatcht nur vier Codes (`_IOWR('h', NR, struct hevd_io)`,
    cp config/config.hevd-linux.example.yaml config/config.yaml
    ```
 
+   Die Config zieht ueber `fuzzing.seed_dir: "seeds/hevd"` einen **Seed-Korpus**
+   (ein gueltiger Startpuffer je Handler) in den Korpus – so wird jeder der vier
+   ioctl-Codes ab Iteration 0 getroffen, statt blind zu starten. Die Seeds sind
+   versioniert und werden in die VM mitgeliefert (anders als der Laufzeit-
+   `corpus/`); Aufbau: [seeds/hevd/README.md](../seeds/hevd/README.md).
+
 4. **Starten** — lokal im Gast (root fuer KCOV/kmsg):
 
    ```bash

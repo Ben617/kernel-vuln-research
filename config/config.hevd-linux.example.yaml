@@ -57,6 +57,10 @@ fuzzing:
   coverage: true           # KCOV (braucht KCOV-Kernel + root)
   kcov_size: 65536
   dict_path: "dicts/hevd-linux.txt"
+  # Von Hand gebaute Start-Eingaben je Handler (ein gueltiger Aufruf pro
+  # ioctl-Code), werden beim Start in den Korpus uebernommen. Siehe
+  # seeds/hevd/README.md.
+  seed_dir: "seeds/hevd"
 
 triage:
   dedup: true

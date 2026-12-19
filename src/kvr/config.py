@@ -142,6 +142,11 @@ class FuzzingConfig(BaseModel):
     kcov_size: int = 64 << 10  # Anzahl PC-Eintraege im KCOV-Puffer
     # Optionale Dictionary-Datei (ein Token je Zeile) fuer struktur-bewusste Mutation.
     dict_path: str | None = None
+    # Optionales Verzeichnis mit Start-Eingaben (``*.bin``), die beim Start in den
+    # Korpus aufgenommen werden (zusaetzlich zu den Target-Seeds). Fuer von Hand
+    # gebaute, gueltige Aufrufe je Ziel (z.B. seeds/hevd/). Wird – anders als der
+    # Laufzeit-Korpus – versioniert und in die VM mitgeliefert.
+    seed_dir: str | None = None
     # Optionales Eingabe-Layout fuer feldbewusste Mutation. Leer = generische
     # Byte-Mutation (wie bisher).
     structure: list[FieldSpec] = Field(default_factory=list)
