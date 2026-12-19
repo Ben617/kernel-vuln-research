@@ -20,7 +20,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import cast
 
 log = logging.getLogger("kvr.kcov")
@@ -177,3 +177,50 @@ class KcovTracer:
             except OSError:
                 pass
             self.fd = -1
+
+
+# -- Subsystem-Filter (KCOV pro Modul) -------------------------------------
+def filter_pcs(pcs: Iterable[int], lo: int, hi: int) -> frozenset[int]:
+    """PCs auf den Bereich ``[lo, hi)`` beschraenken (Subsystem-Isolation).
+
+    Damit verwaessert das Coverage-Feedback nicht im uebrigen Kernel, wenn nur
+    ein Modul/Subsystem interessiert. Reine Funktion.
+    """
+    return frozenset(pc for pc in pcs if lo <= pc < hi)
+
+
+def _module_core_size(proc_modules: str, name: str) -> int | None:
+    """Core-Groesse eines Moduls aus dem Text von ``/proc/modules`` (Spalte 2)."""
+    for line in proc_modules.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0] == name:
+            try:
+                return int(parts[1])
+            except ValueError:
+                return None
+    return None
+
+
+def module_text_range(
+    name: str, *, read_text: Callable[[str], str] | None = None
+) -> tuple[int, int] | None:
+    """Adressbereich ``(base, base+size)`` des geladenen Moduls oder ``None``.
+
+    ``base`` aus ``/sys/module/<name>/sections/.text``, ``size`` aus
+    ``/proc/modules`` (Core-Groesse). ``read_text`` ist fuer Tests injizierbar.
+    ``None`` (Modul nicht geladen/lesbar) -> der Aufrufer bleibt bei
+    ungefilterter Coverage.
+    """
+    def _default(path: str) -> str:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+
+    read = read_text or _default
+    try:
+        base = int(read(f"/sys/module/{name}/sections/.text").strip(), 16)
+        size = _module_core_size(read("/proc/modules"), name)
+    except (OSError, ValueError):
+        return None
+    if not size or size <= 0:
+        return None
+    return (base, base + size)

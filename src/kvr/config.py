@@ -140,6 +140,11 @@ class FuzzingConfig(BaseModel):
     # neuer Kernel-Coverage werden in den Korpus aufgenommen.
     coverage: bool = False
     kcov_size: int = 64 << 10  # Anzahl PC-Eintraege im KCOV-Puffer
+    # KCOV-Coverage auf den Adressbereich EINES Moduls beschraenken (Subsystem-
+    # Isolation), damit das Feedback nicht im uebrigen Kernel verwaessert. Name
+    # wie in /proc/modules bzw. /sys/module/<name> (z.B. "hevd"). Leer/None =
+    # ganzer Kernel. Ist das Modul nicht geladen, wird nicht gefiltert.
+    kcov_filter_module: str | None = None
     # Optionale Dictionary-Datei (ein Token je Zeile) fuer struktur-bewusste Mutation.
     dict_path: str | None = None
     # Optionales Verzeichnis mit Start-Eingaben (``*.bin``), die beim Start in den

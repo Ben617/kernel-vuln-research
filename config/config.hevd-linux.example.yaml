@@ -56,6 +56,10 @@ fuzzing:
   max_input_size: 2048
   coverage: true           # KCOV (braucht KCOV-Kernel + root)
   kcov_size: 65536
+  # Coverage auf das HEVD-Modul beschraenken (Subsystem-Isolation), damit das
+  # Feedback nicht im uebrigen Kernel verwaessert. Ist das Modul nicht geladen,
+  # wird ungefiltert gemessen.
+  kcov_filter_module: "hevd"
   dict_path: "dicts/hevd-linux.txt"
   # Von Hand gebaute Start-Eingaben je Handler (ein gueltiger Aufruf pro
   # ioctl-Code), werden beim Start in den Korpus uebernommen. Siehe

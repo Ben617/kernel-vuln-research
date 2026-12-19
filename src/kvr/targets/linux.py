@@ -269,6 +269,7 @@ class LinuxTarget(Target):
         self._fd: int = -1
         self._libc: ctypes.CDLL | None = None
         self._kcov = None
+        self._cov_range: tuple[int, int] | None = None  # KCOV-Modulfilter
         self._kmsg = KmsgMonitor()
         if lc.kmsg:
             self._kmsg.open()
@@ -282,6 +283,18 @@ class LinuxTarget(Target):
                 self._kcov = tracer
                 self.has_coverage = True
                 log.info("KCOV aktiv (cover_size=%d)", self.config.fuzzing.kcov_size)
+                # Optional: Coverage auf ein Modul/Subsystem beschraenken.
+                mod = self.config.fuzzing.kcov_filter_module
+                if mod:
+                    from kvr.targets._kcov import module_text_range
+
+                    self._cov_range = module_text_range(mod)
+                    if self._cov_range is not None:
+                        log.info("KCOV-Filter Modul %s: [0x%x, 0x%x)",
+                                 mod, *self._cov_range)
+                    else:
+                        log.warning("KCOV-Filter: Modul %s nicht gefunden – "
+                                    "ungefiltert.", mod)
 
         if self.interface in ("ioctl", "procfs"):
             if not self.device:
@@ -346,6 +359,10 @@ class LinuxTarget(Target):
             output = f"errno={exc.errno} ({name})"
 
         coverage = self._kcov.collect() if self._kcov is not None else None
+        if coverage is not None and self._cov_range is not None:
+            from kvr.targets._kcov import filter_pcs
+
+            coverage = filter_pcs(coverage, *self._cov_range)
         kernel_log = self._kmsg.drain()
         hit = scan_for_crash(kernel_log) if kernel_log else None
         if hit:

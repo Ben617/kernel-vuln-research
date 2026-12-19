@@ -16,6 +16,7 @@ from virtualisation.detect import detect_all, pick_backend
 from virtualisation.main import (
     _harvest_serial_crashes,
     _kernel_version_from_debs,
+    _merge_corpus,
     _merge_results,
     main,
     orchestrate,
@@ -746,3 +747,41 @@ def test_merge_results_prefixes_and_counts(tmp_path):
     assert (out / "crashes" / "vm0-abc.bin").exists()
     assert (out / "crashes" / "vm1-abc.json").exists()
     assert (out / "corpus" / "vm0-0001").exists()
+
+
+# -- Korpus-Store ueber Laeufe (Saeule 3) -----------------------------------
+def test_merge_corpus_dedups_by_name(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    dst = tmp_path / "store"
+    dst.mkdir()
+    (src / "aa.bin").write_bytes(b"x")
+    (src / "aa.cov").write_text("[1]", encoding="utf-8")
+    (src / "bb.bin").write_bytes(b"y")
+    (dst / "aa.bin").write_bytes(b"x")  # schon im Store -> ueberspringen
+    added = _merge_corpus(str(src), str(dst))
+    assert added == 1                       # nur bb ist neu
+    assert (dst / "bb.bin").exists()
+    assert not (dst / "aa.cov").exists()    # aa uebersprungen -> cov nicht kopiert
+
+
+def test_merge_corpus_missing_src_is_noop(tmp_path):
+    assert _merge_corpus(str(tmp_path / "nichts"), str(tmp_path / "store")) == 0
+
+
+def test_orchestrate_corpus_store_seeds_guest(tmp_path):
+    store = tmp_path / "store"
+    store.mkdir()
+    (store / "seed1.bin").write_bytes(b"\x00hello")
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    orchestrate(
+        backend, _guest(), ToolPipeline(), runner,
+        project_root=".", results_dir=str(tmp_path / "out"),
+        corpus_store=str(store), ssh_sleep=lambda _: None,
+    )
+    # Store-Seed wird in den lokalen Start-Korpus uebernommen ...
+    assert (tmp_path / "out" / "corpus" / "seed1.bin").exists()
+    # ... und das Korpus-Verzeichnis per scp in den Gast kopiert.
+    joined = [" ".join(c) for c in runner.calls]
+    assert any("scp" in s and "corpus" in s for s in joined)

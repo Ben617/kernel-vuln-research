@@ -83,11 +83,16 @@ Echte Bugs brauchen lange Laeufe und Parallelitaet:
       `virtualisation/main.py`. (Live-Korpus-Austausch waehrend des Laufs waere
       der naechste Ausbau; heute wird pro Runde VM-intern und am Ende
       VM-uebergreifend zusammengefuehrt.)
-- [ ] **KCOV-Filterung pro Subsystem**, damit Coverage-Feedback nicht im
-      restlichen Kernel verwaessert.
-- [ ] **Langzeit-Betrieb**: Restore-Schleife (`--restore-rounds`) ist da;
-      sinnvoll waeren noch Korpus-Zusammenfuehrung ueber Laeufe und periodisches
-      `kvr minimize`.
+- [x] **KCOV-Filterung pro Subsystem**: `fuzzing.kcov_filter_module` beschraenkt
+      die Coverage auf den Adressbereich eines Moduls (aus
+      `/sys/module/<name>/sections/.text` + `/proc/modules`), sodass das Feedback
+      nicht im uebrigen Kernel verwaessert. Erledigt in `src/kvr/targets/_kcov.py`
+      (`module_text_range`, `filter_pcs`) + `linux.py`; fuer HEVD voreingestellt.
+- [x] **Langzeit-Betrieb**: Restore-Schleife (`--restore-rounds`) plus
+      laufuebergreifender Korpus-Store `--corpus-store DIR` (vor dem Lauf in den
+      Gast eingespielt, danach um neue Funde ergaenzt, Dedup per SHA-1; bei
+      `--parallel` von allen VMs geteilt) und `kvr minimize`. Erledigt in
+      `virtualisation/main.py` (`_merge_corpus`).
 
 ---
 
@@ -95,8 +100,9 @@ Echte Bugs brauchen lange Laeufe und Parallelitaet:
 
 1. ~~**HEVD-Linux als Referenzziel** einrichten~~ — erledigt, inkl. indirektem
    ioctl-Modus ([hevd-linux.md](hevd-linux.md)).
-2. **Seed-Korpus + Dictionary** fuer dieses Ziel aufbauen (Saeule 2, ohne
-   neuen Code — erst damit zeigt sich, wie weit generisches Fuzzing kommt).
+2. ~~**Seed-Korpus + Dictionary**~~ — erledigt: Dictionary `dicts/hevd-linux.txt`
+   und Seed-Korpus `seeds/hevd/` (ueber `fuzzing.seed_dir`, s.
+   [hevd-linux.md](hevd-linux.md)).
 3. ~~**Feld-bewusster Mutator**~~ — erledigt
    ([structured-input.md](structured-input.md)).
 4. ~~**Parallele VMs**~~ — erledigt (`--parallel N`, s. Saeule 3).

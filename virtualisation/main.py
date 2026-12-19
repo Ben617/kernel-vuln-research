@@ -268,6 +268,31 @@ def _run_restore_loop(
     return ok
 
 
+def _merge_corpus(src: str, dst: str) -> int:
+    """``*.bin``(+``*.cov``) aus ``src`` nach ``dst`` kopieren (Dedup per Name).
+
+    Korpus-Eintraege heissen nach ihrem SHA-1-Inhaltshash – gleiche Eingaben
+    haben denselben Namen, daher genuegt "kopieren, falls nicht vorhanden" fuer
+    laufuebergreifendes Zusammenfuehren ohne Duplikate. Gibt die Anzahl neu
+    uebernommener Eingaben zurueck.
+    """
+    s, d = Path(src), Path(dst)
+    if not s.is_dir():
+        return 0
+    d.mkdir(parents=True, exist_ok=True)
+    added = 0
+    for binfile in sorted(s.glob("*.bin")):
+        target = d / binfile.name
+        if target.exists():
+            continue
+        shutil.copy2(binfile, target)
+        cov = binfile.with_suffix(".cov")
+        if cov.exists():
+            shutil.copy2(cov, d / cov.name)
+        added += 1
+    return added
+
+
 def orchestrate(
     backend: Backend,
     guest: GuestConfig,
@@ -285,12 +310,17 @@ def orchestrate(
     ssh_sleep: Callable[[float], None] = time.sleep,
     dry_run: bool = False,
     tarball_path: str | None = None,
+    corpus_store: str | None = None,
 ) -> OrchestrationResult:
     """Die komplette Kette fahren. Bricht bei erstem Fehler ab (ausser destroy).
 
     ``tarball_path`` (im Parallel-Modus gesetzt): bereits gebautes kvr-Tarball
     wiederverwenden statt selbst zu packen – mehrere Gaeste teilen denselben
     Stand und packen nicht gleichzeitig dieselbe Datei.
+
+    ``corpus_store``: persistenter Host-Korpus ueber Laeufe hinweg. Vor dem
+    Fuzzing wird er in den Gast-Korpus eingespielt (Fortsetzen statt bei Null),
+    nach dem Lauf werden die neuen Eingaben zurueckgefuehrt (Dedup per SHA-1).
     """
     steps: list[CmdResult] = []
 
@@ -404,6 +434,17 @@ def orchestrate(
     record(ssh.run_in_guest(guest, runner, f"mkdir -p {shlex.quote(pipeline.remote_dir)}"))
     record(ssh.copy_in(guest, runner, tarball, f"{pipeline.remote_dir}/{TARBALL}"))
 
+    # 3b) Persistenten Korpus-Store (laufuebergreifend) in den Gast einspielen:
+    #     der Lauf setzt dann auf dem bisher gefundenen Korpus auf statt bei Null.
+    if corpus_store and not dry_run:
+        corpus_local = str(Path(results_dir) / "corpus")
+        Path(corpus_local).mkdir(parents=True, exist_ok=True)
+        _merge_corpus(corpus_store, corpus_local)
+        if any(Path(corpus_local).glob("*.bin")):
+            record(ssh.copy_in(
+                guest, runner, corpus_local, pipeline.remote_dir, recursive=True,
+            ))
+
     # 4) Installieren + fuzzen + triagieren + Report.
     if restore_rounds > 0:
         # Restore-Schleife: einmal installieren, Snapshot NACH der Installation
@@ -426,6 +467,13 @@ def orchestrate(
         Path(results_dir).mkdir(parents=True, exist_ok=True)
     for sub in ("crashes", "reports"):
         record(ssh.copy_out(guest, runner, f"{pipeline.remote_dir}/{sub}", results_dir))
+
+    # 5b) Lauf-Korpus in den persistenten Store zurueckfuehren (laufuebergreifend
+    #     wachsend, Dedup per SHA-1). Korpus hier explizit holen – der einfache
+    #     Lauf (ohne Restore-Schleife) kopiert ihn sonst nicht heraus.
+    if corpus_store and not dry_run:
+        record(ssh.copy_out(guest, runner, f"{pipeline.remote_dir}/corpus", results_dir))
+        _merge_corpus(str(Path(results_dir) / "corpus"), corpus_store)
 
     # 6) VM entfernen.
     if not keep:
@@ -485,6 +533,7 @@ def orchestrate_parallel(
     ssh_sleep: Callable[[float], None] = time.sleep,
     dry_run: bool = False,
     merge: bool = True,
+    corpus_store: str | None = None,
 ) -> list[OrchestrationResult]:
     """N Gaeste nebenlaeufig fahren, danach Crashes/Korpus zusammenfuehren.
 
@@ -508,6 +557,7 @@ def orchestrate_parallel(
             kernel_debs=kernel_debs, snapshot=snapshot,
             restore_rounds=restore_rounds, ephemeral_disk=ephemeral_disk,
             ssh_sleep=ssh_sleep, dry_run=dry_run, tarball_path=tb,
+            corpus_store=corpus_store,
         )
 
     if parallel <= 1:
@@ -642,6 +692,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="N VMs nebenlaeufig fuzzen (je eigener Name/SSH-Port/"
                         "Ergebnisordner vm-<i>); Crashes+Korpus werden danach "
                         "zusammengefuehrt. Achtung: N x RAM/CPU auf dem Host.")
+    p.add_argument("--corpus-store", default=None, metavar="DIR",
+                   help="Persistenter Host-Korpus ueber Laeufe hinweg: vor dem "
+                        "Fuzzing in den Gast eingespielt, danach um neue Funde "
+                        "ergaenzt (Dedup per SHA-1). Bei --parallel von allen "
+                        "VMs geteilt.")
     p.add_argument("--detect-only", action="store_true", help="Nur Erkennung zeigen.")
     p.add_argument("--dry-run", action="store_true", help="Kommandoplan zeigen, nichts ausfuehren.")
     return p
@@ -704,6 +759,7 @@ def main(argv: list[str] | None = None) -> int:
         restore_rounds=args.restore_rounds,
         ephemeral_disk=not args.reuse_base_image,
         dry_run=args.dry_run,
+        corpus_store=args.corpus_store,
     )
 
     if args.dry_run:
