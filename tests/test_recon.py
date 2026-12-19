@@ -152,3 +152,31 @@ def test_emitted_dict_parses(tmp_path):
     d = Dictionary.from_file(path)
     # ioctl-Code als 4-Byte-LE-Token enthalten.
     assert (0xC0206800).to_bytes(4, "little") in d.tokens
+
+
+def test_wrapper_macro_resolution_hevd_idiom():
+    """Echtes HEVD-Idiom: Codes via funktionsartigem Wrapper-Makro IOCTL(NUM)."""
+    src = (
+        "#define IOCTL(NUM) _IOWR('h', NUM, struct hevd_io)\n"
+        "#define HEVD_IOCTL_BUFFER_OVERFLOW_STACK  IOCTL(0)\n"
+        "#define HEVD_IOCTL_ARBITRARY_WRITE        IOCTL(2)\n"
+        "#define HEVD_IOCTL_INTEGER_OVERFLOW       IOCTL(9)\n"
+        "//#define HEVD_IOCTL_INSECURE_FILE        IOCTL(0x80E)\n"
+    )
+    codes = {s.name: s.code for s in parse_ioctl_macros(src, sizes={"hevd_io": 32})}
+    assert codes["HEVD_IOCTL_BUFFER_OVERFLOW_STACK"] == 0xC0206800
+    assert codes["HEVD_IOCTL_ARBITRARY_WRITE"] == 0xC0206802
+    assert codes["HEVD_IOCTL_INTEGER_OVERFLOW"] == 0xC0206809
+    # Auskommentierte Verwendung wird ignoriert; das Wrapper-Makro ist kein Code.
+    assert "HEVD_IOCTL_INSECURE_FILE" not in codes
+    assert "IOCTL" not in codes
+
+
+def test_wrapper_macro_arg_type_descriptor():
+    """Der Argumenttyp aus dem Wrapper (struct hevd_io) bleibt erhalten."""
+    specs = parse_ioctl_macros(
+        "#define IOCTL(NUM) _IOWR('h', NUM, struct hevd_io)\n"
+        "#define HEVD_X IOCTL(1)\n",
+        sizes={"hevd_io": 32},
+    )
+    assert specs[0].arg_type == "hevd_io" and specs[0].size == 32

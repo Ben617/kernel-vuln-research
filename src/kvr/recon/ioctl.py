@@ -31,6 +31,14 @@ _MACRO_RE = re.compile(
     r"(?:,\s*(?P<arg>[^\)]+?)\s*)?\)"
 )
 
+# Funktionsartiges Wrapper-Makro um ein _IO*-Makro, z.B.
+#   #define IOCTL(NUM) _IOWR('h', NUM, struct hevd_io)
+# (das echte HEVD-Idiom). Body ist der _IO*-Aufruf mit Makro-Parametern.
+_WRAPPER_DEF_RE = re.compile(
+    r"#\s*define\s+(?P<wname>\w+)\s*\(\s*(?P<params>[\w\s,]*?)\s*\)\s+"
+    r"(?P<body>_(?:IOWR|IOR|IOW|IO)\s*\([^\n]*\))"
+)
+
 
 @dataclass
 class IoctlSpec:
@@ -144,6 +152,44 @@ def looks_like_ioctl_code(code: int) -> bool:
     return direction != 0 and 0 < size < 0x1000 and 0x20 <= type_magic <= 0x7E
 
 
+def _strip_comments(text: str) -> str:
+    """C-Kommentare entfernen (damit auskommentierte Makros ignoriert werden)."""
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def _expand_wrapper_macros(text: str) -> list[str]:
+    """``#define NAME IOCTL(2)`` ueber ein Wrapper-Makro zu ``_IO*``-Zeilen aufloesen.
+
+    Erkennt ein funktionsartiges Makro, dessen Rumpf ein ``_IO*`` ist
+    (``#define IOCTL(NUM) _IOWR('h', NUM, struct hevd_io)``), und ersetzt in jeder
+    Verwendung (``#define HEVD_X IOCTL(2)``) die Parameter durch die Argumente.
+    Liefert synthetische ``#define``-Zeilen, die :data:`_MACRO_RE` dann aufloest.
+    Auskommentierte Zeilen werden ignoriert.
+    """
+    clean = _strip_comments(text)
+    extra: list[str] = []
+    for wm in _WRAPPER_DEF_RE.finditer(clean):
+        wname = wm.group("wname")
+        params = [p.strip() for p in wm.group("params").split(",") if p.strip()]
+        body = wm.group("body")
+        if not params:
+            continue
+        invoke_re = re.compile(
+            r"#\s*define\s+(\w+)\s+" + re.escape(wname) + r"\s*\(([^)]*)\)"
+        )
+        for im in invoke_re.finditer(clean):
+            target, raw_args = im.group(1), im.group(2)
+            args = [a.strip() for a in raw_args.split(",") if a.strip()]
+            if len(args) != len(params):
+                continue
+            expanded = body
+            for param, arg in zip(params, args, strict=True):
+                expanded = re.sub(rf"\b{re.escape(param)}\b", arg, expanded)
+            extra.append(f"#define {target} {expanded}")
+    return extra
+
+
 def parse_ioctl_macros(text: str, *, defines: dict[str, str] | None = None,
                        sizes: dict[str, int] | None = None) -> list[IoctlSpec]:
     """Alle aufloesbaren ``#define NAME _IO*(...)`` als :class:`IoctlSpec` liefern.
@@ -151,12 +197,15 @@ def parse_ioctl_macros(text: str, *, defines: dict[str, str] | None = None,
     ``defines`` loest benannte Konstanten in ``type``/``nr`` auf; ``sizes`` ist
     die Typ->Byte-Tabelle (vom Struct-Parser) fuer die ``size``-Komponente.
     Nicht aufloesbare Makros (unbekannte Konstante im Typ/nr) werden ausgelassen.
+    Funktionsartige Wrapper-Makros (``IOCTL(NUM)``) werden zuvor expandiert.
     """
     defines = defines or {}
     sizes = sizes or {}
     specs: list[IoctlSpec] = []
     seen: set[str] = set()
-    for m in _MACRO_RE.finditer(text):
+    extra = _expand_wrapper_macros(text)
+    scan_text = text + "\n" + "\n".join(extra) if extra else text
+    for m in _MACRO_RE.finditer(scan_text):
         name = m.group("name")
         if name in seen:
             continue
