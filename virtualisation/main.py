@@ -204,10 +204,14 @@ def _harvest_serial_crashes(guest: GuestConfig, pipeline: ToolPipeline,
         text = Path(guest.serial_log).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return 0
-    # Lazy, damit virtualisation nicht hart von kvr abhaengt.
-    from kvr.targets.linux import extract_crash_reports
-
-    reports = extract_crash_reports(text)
+    # Lazy, damit virtualisation nicht hart von kvr abhaengt. Windows-Bugchecks
+    # (BSOD auf COM1) haben andere Signaturen als Linux-Oops/KASAN.
+    if winprov.is_windows(pipeline):
+        from kvr.targets.windows import extract_bugchecks
+        reports = extract_bugchecks(text)
+    else:
+        from kvr.targets.linux import extract_crash_reports
+        reports = extract_crash_reports(text)
     if not reports:
         return 0
     crashes_dir = Path(results_dir) / "crashes"
@@ -231,6 +235,45 @@ def _harvest_serial_crashes(guest: GuestConfig, pipeline: ToolPipeline,
             json.dumps(meta, indent=2), encoding="utf-8"
         )
     return len(reports)
+
+
+def _harvest_minidumps(pipeline: ToolPipeline, results_dir: str) -> int:
+    """Aus dem Gast geholte Windows-Minidumps als Crashes sichern (Bugcheck).
+
+    Gegenstueck zu ``_harvest_serial_crashes`` fuer den Windows-Pfad: ein echter
+    HEVD-Bug loest einen Bugcheck aus, der die VM neu startet, bevor kvr im Gast
+    speichern kann. Der Orchestrator holt ``C:\\Windows\\Minidump`` vor dem
+    Entfernen der VM nach ``results_dir/minidumps`` (s. Schritt 5); hier wird je
+    ``*.dmp`` ein Crash-Datensatz geschrieben (die eigentliche Dump-Analyse
+    braucht WinDbg und bleibt dem Nutzer ueberlassen – der Pfad steht im
+    Artefakt). Gibt die Anzahl geborgener Dumps zurueck.
+    """
+    if not winprov.is_windows(pipeline):
+        return 0
+    dump_dir = Path(results_dir) / "minidumps"
+    dumps = sorted(dump_dir.glob("*.dmp")) if dump_dir.is_dir() else []
+    if not dumps:
+        return 0
+    crashes_dir = Path(results_dir) / "crashes"
+    crashes_dir.mkdir(parents=True, exist_ok=True)
+    for dump in dumps:
+        cid = uuid.uuid4().hex[:12]
+        meta = {
+            "id": cid,
+            "target": "Minidump (windows)",
+            "os": "windows",
+            "timed_out": False,
+            "output": f"Bugcheck – Minidump {dump.name}",
+            "artifacts": {
+                "source": "minidump",
+                "minidump": str(dump),
+            },
+            "input_size": 0,
+        }
+        (crashes_dir / f"{cid}.json").write_text(
+            json.dumps(meta, indent=2), encoding="utf-8"
+        )
+    return len(dumps)
 
 
 def _run_restore_loop(
@@ -488,6 +531,16 @@ def orchestrate(
     for sub in ("crashes", "reports"):
         record(ssh.copy_out(guest, runner, f"{pipeline.remote_dir}/{sub}", results_dir))
 
+    # 5a) Windows: Minidumps (Bugcheck) vor dem Entfernen der VM herausholen. Ein
+    #     echter HEVD-Bug startet die Maschine per Bugcheck neu -> kvr-im-Gast
+    #     kommt nicht mehr zum Speichern; der Dump liegt dann unter
+    #     C:\Windows\Minidump (s. _harvest_minidumps).
+    if is_win:
+        record(ssh.copy_out(
+            guest, runner, "C:/Windows/Minidump",
+            str(Path(results_dir) / "minidumps"),
+        ))
+
     # 5b) Lauf-Korpus in den persistenten Store zurueckfuehren (laufuebergreifend
     #     wachsend, Dedup per SHA-1). Korpus hier explizit holen – der einfache
     #     Lauf (ohne Restore-Schleife) kopiert ihn sonst nicht heraus.
@@ -502,7 +555,11 @@ def orchestrate(
     # 7) Serielles Konsolen-Log auswerten: Crashes, die die VM toeteten (SSH-
     #    Abbruch) und daher nicht im Gast gespeichert werden konnten. Ein so
     #    geborgener Crash ist ein Erfolg -> Lauf gilt dann als ok.
-    harvested = 0 if dry_run else _harvest_serial_crashes(guest, pipeline, results_dir)
+    harvested = 0
+    if not dry_run:
+        harvested = _harvest_serial_crashes(guest, pipeline, results_dir)
+        # Windows: zusaetzlich die geholten Minidumps als Crashes verbuchen.
+        harvested += _harvest_minidumps(pipeline, results_dir)
     return OrchestrationResult(
         backend.name, steps, results_dir,
         ok=ok_run or harvested > 0, serial_crashes=harvested,

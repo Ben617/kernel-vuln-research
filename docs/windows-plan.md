@@ -65,7 +65,11 @@ liegen in `main.py`, nicht in `ssh.py`.
 
 ## Phasen
 
-### W1 — autounattend.xml + Kontrollpfad (Fundament)
+### W1 — autounattend.xml + Kontrollpfad (Fundament) — CODE ERLEDIGT (Commit fa972c1)
+> Gebaut: `virtualisation/winprov.py`, `--os windows`-Verzweigung in `main.py`,
+> `scripts/autounattend-win10.xml` + `scripts/win-provision.ps1`. Offen: echte
+> Validierung (Win10-Installation + Smoke-Lauf) auf Hardware.
+
 - `autounattend.xml` fuer Win10 22H2 bauen (unbeaufsichtigte Installation):
   Benutzer `kvr` + Auto-Login, **OpenSSH Server** an + Public-Key
   (`~/.ssh/kvr_vm.pub`), **Test-Signing** an (`bcdedit /set testsigning on`),
@@ -80,7 +84,14 @@ liegen in `main.py`, nicht in `ssh.py`.
 - **Beweis**: `kvr fuzz --os windows` gegen ein harmloses Ziel/Target-Smoke im
   Gast — Kette Boot -> SSH -> kvr laeuft.
 
-### W2 — HEVD.sys (WDK-Build) laden + Bugcheck erfassen
+### W2 — HEVD.sys (WDK-Build) laden + Bugcheck erfassen — CODE ERLEDIGT (Commit fa972c1 → ff...)
+> Gebaut: `scripts/setup-hevd-win.ps1` (WDK-Build + Test-Signatur + sc
+> create/start), Windows-Bugcheck-Parser `extract_bugchecks` in
+> `targets/windows.py`, OS-aware `_harvest_serial_crashes` + `_harvest_minidumps`
+> im Orchestrator (holt `C:\Windows\Minidump` vor dem Entfernen der VM),
+> `config/config.hevd-windows.example.yaml` (13 CTL_CODEs ab 0x222003). Offen:
+> echter HEVD-Windows-Lauf auf Hardware (braucht VS Build Tools + WDK im Image).
+
 - Build-Werkzeuge (VS Build Tools + WDK) per autounattend/Setup-Schritt
   installieren; `HEVD.sys` aus der Quelle **selbst bauen** (`setup-hevd-win.ps1`,
   Analog zu `setup-hevd-linux.sh`), dann `sc create hevd type=kernel ...;

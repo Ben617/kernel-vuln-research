@@ -85,6 +85,59 @@ def derive_ioctl(payload: bytes, codes: list[int]) -> tuple[int, bytes]:
     return 0, bytes(payload)
 
 
+# -- Bugcheck-Erkennung auf der seriellen Konsole -------------------------
+# Signaturen eines Windows-Bugchecks (BSOD), wie sie auf COM1 landen, wenn der
+# Gast mit Kernel-Serial-Debugging laeuft (bcdedit /set debug on,
+# /dbgsettings serial). Gegenstueck zu linux._CRASH_SIGNATURES.
+_BUGCHECK_SIGNATURES = (
+    "*** fatal system error",
+    "*** stop:",
+    "bugcheck",
+    "kmode_exception_not_handled",
+    "kernel_security_check_failure",
+    "driver_overran_stack_buffer",
+    "page_fault_in_nonpaged_area",
+    "system_service_exception",
+    " irql_not_less_or_equal",
+    "driver_verifier_detected_violation",
+    "attempted_write_to_readonly_memory",
+    "pool_corruption",
+)
+
+
+def _normalize_bugcheck(block: str) -> str:
+    """Adressen/Zahlen entfernen, damit identische Bugchecks zusammenfallen."""
+    import re
+
+    return re.sub(r"0x[0-9a-fA-F]+|\d+", "#", block)
+
+
+def extract_bugchecks(serial_log: str, *, max_reports: int = 10,
+                      max_lines: int = 40) -> list[str]:
+    """Windows-Bugcheck-Bloecke aus einem seriellen Konsolen-Log ziehen.
+
+    Pendant zu :func:`kvr.targets.linux.extract_crash_reports`: findet mehrere
+    BSOD-Bloecke (ab der Signaturzeile, inkl. Folgezeilen bis ``max_lines``) und
+    fasst wiederholte identische Bugchecks (normalisiert) zusammen. Reine
+    Textfunktion fuer die Host-Auswertung – braucht kein Windows.
+    """
+    lines = serial_log.splitlines()
+    reports: list[str] = []
+    seen: set[str] = set()
+    i = 0
+    while i < len(lines) and len(reports) < max_reports:
+        if any(sig in lines[i].lower() for sig in _BUGCHECK_SIGNATURES):
+            block = "\n".join(lines[i : i + max_lines]).strip()
+            key = _normalize_bugcheck(block)[:600]
+            if key not in seen:
+                seen.add(key)
+                reports.append(block)
+            i += max_lines
+        else:
+            i += 1
+    return reports
+
+
 def run_with_timeout(fn: Callable[[], str], timeout: float) -> str:
     """`fn` in einem Worker-Thread ausfuehren; TimeoutError bei Ueberschreitung.
 

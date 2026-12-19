@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import base64
 import json
+from pathlib import Path
 
 from virtualisation import cloudinit, ssh
 from virtualisation.backends import backend_names, get_backend, kvm, virtualbox, vmware, vsphere
 from virtualisation.base import GuestConfig, RecordingRunner, ToolPipeline
 from virtualisation.detect import detect_all, pick_backend
 from virtualisation.main import (
+    _harvest_minidumps,
     _harvest_serial_crashes,
     _kernel_version_from_debs,
     _merge_corpus,
@@ -234,6 +236,45 @@ def test_orchestrate_windows_skips_cloudinit_and_uses_powershell(tmp_path):
     assert "kvr.exe' fuzz --os windows" in joined
     # Serielle Konsole fuer Bugcheck-Capture ist aktiv (kein Demo-Ziel).
     assert guest.serial_log is not None
+    # Minidumps werden vor dem Entfernen der VM herausgeholt.
+    assert any("C:/Windows/Minidump" in line for line in flat)
+
+
+def test_harvest_serial_crashes_windows_uses_bugcheck_parser(tmp_path):
+    serial = tmp_path / "serial.log"
+    serial.write_text(
+        "boot ok\n*** Fatal System Error: 0x00000139\n"
+        "DRIVER_OVERRAN_STACK_BUFFER\n*** STOP: 0x139 (0x3,0x0,0x0,0x0)\n",
+        encoding="utf-8",
+    )
+    guest = GuestConfig(image="w.vmdk", name="w")
+    guest.serial_log = str(serial)
+    n = _harvest_serial_crashes(
+        guest, ToolPipeline(os_name="windows"), str(tmp_path / "out"),
+    )
+    assert n == 1
+    crash = next((tmp_path / "out" / "crashes").glob("*.json"))
+    meta = json.loads(crash.read_text())
+    assert meta["os"] == "windows"
+    assert "DRIVER_OVERRAN_STACK_BUFFER" in meta["output"]
+
+
+def test_harvest_minidumps_records_each_dump(tmp_path):
+    dumps = tmp_path / "out" / "minidumps"
+    dumps.mkdir(parents=True)
+    (dumps / "010124-1234-01.dmp").write_bytes(b"MDMP")
+    (dumps / "010124-5678-01.dmp").write_bytes(b"MDMP")
+    n = _harvest_minidumps(ToolPipeline(os_name="windows"), str(tmp_path / "out"))
+    assert n == 2
+    metas = [json.loads(p.read_text()) for p in (tmp_path / "out" / "crashes").glob("*.json")]
+    assert all(m["artifacts"]["source"] == "minidump" for m in metas)
+    assert {Path(m["artifacts"]["minidump"]).name for m in metas} == {
+        "010124-1234-01.dmp", "010124-5678-01.dmp",
+    }
+
+
+def test_harvest_minidumps_noop_for_linux(tmp_path):
+    assert _harvest_minidumps(ToolPipeline(os_name="linux"), str(tmp_path)) == 0
 
 
 def test_orchestrate_keep_skips_destroy(tmp_path):

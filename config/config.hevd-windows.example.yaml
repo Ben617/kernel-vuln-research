@@ -1,0 +1,67 @@
+# Beispiel-Config fuer HEVD-Windows (HackSys Extreme Vulnerable Driver) als
+# Stufe-B-Referenzziel auf einem Windows-Gast.
+#
+# Setup des Treibers im Gast: virtualisation/scripts/setup-hevd-win.ps1
+#   (WDK-Build + Test-Signatur + sc create/start). Golden Image: Win10 22H2 per
+#   virtualisation/scripts/autounattend-win10.xml, OpenSSH/Test-Signing via
+#   win-provision.ps1. Lauf: virtualisation/main.py --os windows.
+#
+# ⚠️ Nur in einer isolierten Wegwerf-VM. HEVD ist absichtlich verwundbar; ein
+#    fehlerhafter ioctl bringt die ganze Maschine zum Bugcheck (BSOD).
+#    Als config/config.yaml kopieren oder mit
+#    `kvr fuzz --config config/config.hevd-windows.example.yaml` nutzen.
+
+engagement:
+  name: "local-lab"
+  authorization: "eigene isolierte VM / Testlabor"
+  scope_notes: "HEVD-Windows (Uebungstreiber) in lokaler Wegwerf-VM."
+
+paths:
+  workdir: "workdir"
+  corpus: "corpus"
+  crashes: "crashes"
+  reports: "reports/out"
+
+logging:
+  level: "INFO"
+  file: "kvr.log"
+
+target:
+  os: "windows"
+  windows:
+    interface: "ioctl"
+    # Symlink, den der HEVD-Windows-Treiber registriert.
+    driver_symlink: "\\\\.\\HackSysExtremeVulnerableDriver"
+
+    # Erreichbare HEVD-Windows-IOCTLs:
+    #   CTL_CODE(FILE_DEVICE_UNKNOWN=0x22, 0x800+i, METHOD_NEITHER=3, FILE_ANY_ACCESS=0)
+    #   -> 0x222003 (BufferOverflowStack), dann in Schritten von 4.
+    # Das erste Payload-Byte waehlt den Code aus dieser Liste; der Rest ist der
+    # Eingabepuffer, den DeviceIoControl als lpInBuffer uebergibt (METHOD_NEITHER
+    # -> der Treiber erhaelt den User-Puffer direkt).
+    # (In W3 leitet `kvr recon` diese Codes aus der HEVD-Quelle automatisch ab.)
+    ioctl_codes:
+      - 0x222003  # BufferOverflowStack
+      - 0x222007
+      - 0x22200B
+      - 0x22200F
+      - 0x222013
+      - 0x222017
+      - 0x22201B
+      - 0x22201F
+      - 0x222023
+      - 0x222027
+      - 0x22202B
+      - 0x22202F
+      - 0x222033
+    out_size: 512
+
+    allowed_syscalls: []
+
+    # Bugcheck-Erkennung: neue Minidumps unter C:\Windows\Minidump. Zusaetzlich
+    # wertet der Orchestrator das serielle Konsolen-Log aus (BSOD-Text auf COM1).
+    minidump_dir: "C:/Windows/Minidump"
+    watch_minidumps: true
+
+    # Coverage unter Windows optional (W4: WinAFL/drcov). Fuer den ersten Lauf aus.
+    coverage_backend: "none"

@@ -19,6 +19,7 @@ from kvr.targets.windows import (
     WindowsTarget,
     ctl_code,
     derive_ioctl,
+    extract_bugchecks,
     run_with_timeout,
 )
 
@@ -73,6 +74,34 @@ def test_minidump_watcher_detects_new(tmp_path):
     assert watcher.new_dumps() == []
     (tmp_path / "010124-1234-01.dmp").write_bytes(b"MDMP")
     assert watcher.new_dumps() == ["010124-1234-01.dmp"]
+
+
+_BSOD_LOG = """
+Loading driver...
+*** Fatal System Error: 0x00000139
+  (0x0000000000000003,0xFFFFF80012340000,0xFFFFF80012340100,0x0)
+
+DRIVER_OVERRAN_STACK_BUFFER
+A driver has overrun a stack-based buffer.
+*** STOP: 0x00000139 (0x3,0xdead,0xbeef,0x0)
+"""
+
+
+def test_extract_bugchecks_finds_block():
+    reports = extract_bugchecks(_BSOD_LOG)
+    assert len(reports) == 1
+    assert "DRIVER_OVERRAN_STACK_BUFFER" in reports[0]
+    assert reports[0].lower().startswith("*** fatal system error")
+
+
+def test_extract_bugchecks_dedups_repeats():
+    # Zweimal derselbe Bugcheck (andere Adressen) -> ein Report.
+    log = _BSOD_LOG + _BSOD_LOG.replace("0x3", "0x7").replace("dead", "cafe")
+    assert len(extract_bugchecks(log)) == 1
+
+
+def test_extract_bugchecks_empty_on_clean_log():
+    assert extract_bugchecks("boot ok\nsshd started\nfuzzing...\n") == []
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="nur auf Nicht-Windows relevant")
