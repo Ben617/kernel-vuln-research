@@ -5,10 +5,12 @@ SSH-Portweiterleitung (Host ``ssh_port`` -> Gast 22) ein und startet headless.
 Das Image muss ein von VirtualBox lesbares Medium sein (VDI/VMDK/VHD); ein
 Cloud-Image im qcow2-Format vorher z.B. mit ``qemu-img convert`` wandeln.
 
-Die Root-Platte wird ueber einen **virtio-scsi**-Controller angehaengt: Debian-
-``genericcloud``-Images sind auf virtio zugeschnitten, ihr schlankes initramfs
-enthaelt oft keinen AHCI/SATA-Treiber (sonst findet der Gast die Root-Platte
-nicht und bootet nicht).
+Die Root-Platte wird OS-abhaengig angehaengt. Linux (Debian-``genericcloud``) ist
+auf **virtio** zugeschnitten; sein schlankes initramfs enthaelt oft keinen
+AHCI/SATA-Treiber. Windows 10 dagegen hat **keine** virtio-Treiber in-box, aber
+AHCI: das Golden Image (siehe build-win-image.sh) wird auf SATA/IntelAhci
+installiert, also muss der Klon denselben Controller (und einen e1000-Adapter)
+sehen, sonst bootet er nicht (INACCESSIBLE_BOOT_DEVICE / kein Netz).
 
 ``destroy`` loest erst alle Medien und ruft dann ``unregistervm --delete`` –
 sonst wuerde VirtualBox das angehaengte **Basis-Image mitloeschen**.
@@ -18,21 +20,34 @@ from __future__ import annotations
 
 from virtualisation.base import Backend, CmdResult, GuestConfig
 
-_CTL = "scsi0"       # virtio-scsi-Controller fuer die Root-Platte
+_CTL = "scsi0"       # virtio-scsi-Controller fuer die Linux-Root-Platte
+_WIN_CTL = "SATA"    # SATA/IntelAhci fuer Windows (in-box, bootfaehig)
 _DVD_CTL = "IDE"     # IDE/DVD fuer die cloud-init-Seed-ISO
 
 
+def _is_windows(guest: GuestConfig) -> bool:
+    return guest.os_name == "windows"
+
+
+def _disk_ctl(guest: GuestConfig) -> str:
+    """Name des Root-Platten-Controllers (muss zum Gast-Treiber passen)."""
+    return _WIN_CTL if _is_windows(guest) else _CTL
+
+
 def create_argv(guest: GuestConfig) -> list[str]:
-    return ["VBoxManage", "createvm", "--name", guest.name, "--ostype", "Linux_64",
+    ostype = "Windows10_64" if _is_windows(guest) else "Linux_64"
+    return ["VBoxManage", "createvm", "--name", guest.name, "--ostype", ostype,
             "--register"]
 
 
 def modify_argv(guest: GuestConfig) -> list[str]:
-    # virtio-net: der e1000-Default-Adapter fehlt im schlanken genericcloud-
-    # Image -> sonst gibt es im Gast gar keine Netzwerkschnittstelle.
+    # NIC-Typ muss zu einem Gast-Treiber passen: virtio-net fuer die schlanken
+    # Debian-genericcloud-Images (der e1000-Default fehlt dort), 82540EM (Intel
+    # e1000) fuer Windows (in-box, kein virtio-Treiber vorhanden).
+    nictype = "82540EM" if _is_windows(guest) else "virtio"
     return ["VBoxManage", "modifyvm", guest.name,
             "--memory", str(guest.memory_mb), "--cpus", str(guest.cpus),
-            "--nic1", "nat", "--nictype1", "virtio"]
+            "--nic1", "nat", "--nictype1", nictype]
 
 
 def portforward_argv(guest: GuestConfig) -> list[str]:
@@ -42,13 +57,17 @@ def portforward_argv(guest: GuestConfig) -> list[str]:
 
 
 def storagectl_argv(guest: GuestConfig) -> list[str]:
+    if _is_windows(guest):
+        return ["VBoxManage", "storagectl", guest.name,
+                "--name", _WIN_CTL, "--add", "sata",
+                "--controller", "IntelAhci", "--portcount", "2"]
     return ["VBoxManage", "storagectl", guest.name,
             "--name", _CTL, "--add", "virtio-scsi"]
 
 
 def storageattach_argv(guest: GuestConfig, medium: str | None = None) -> list[str]:
     return ["VBoxManage", "storageattach", guest.name,
-            "--storagectl", _CTL, "--port", "0", "--device", "0",
+            "--storagectl", _disk_ctl(guest), "--port", "0", "--device", "0",
             "--type", "hdd", "--medium", medium or guest.image]
 
 
@@ -94,7 +113,8 @@ def poweroff_argv(guest: GuestConfig) -> list[str]:
 def detach_disk_argv(guest: GuestConfig) -> list[str]:
     """Root-Platte loesen (vor dem Loeschen der VM), damit sie erhalten bleibt."""
     return ["VBoxManage", "storageattach", guest.name,
-            "--storagectl", _CTL, "--port", "0", "--device", "0", "--medium", "none"]
+            "--storagectl", _disk_ctl(guest), "--port", "0", "--device", "0",
+            "--medium", "none"]
 
 
 def detach_seed_argv(guest: GuestConfig) -> list[str]:

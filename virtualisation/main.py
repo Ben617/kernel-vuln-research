@@ -821,6 +821,7 @@ def main(argv: list[str] | None = None) -> int:
     guest = GuestConfig(
         image=args.image, name=args.name, cpus=args.cpus, memory_mb=args.memory,
         ssh_port=args.ssh_port, ssh_user=args.ssh_user, ssh_key=ssh_key,
+        os_name=args.os_name,
     )
     # Windows-Gast: Linux-Standardpfad /home/kvr/kvr passt nicht -> Windows-Home.
     remote_dir = args.remote_dir

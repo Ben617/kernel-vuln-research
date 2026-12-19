@@ -88,6 +88,9 @@ class GuestConfig:
     # dazu, Kernel-Crashes (KASAN/Oops/Panic) auch dann zu bergen, wenn der Bug
     # die VM toetet, bevor kvr im Gast den Crash speichern konnte. None = aus.
     serial_log: str | None = None
+    # Gast-Betriebssystem (demo | linux | windows). Das Backend waehlt danach
+    # passende Geraete: Windows braucht SATA/AHCI + e1000 (in-box), Linux virtio.
+    os_name: str = "demo"
 
 
 @dataclass
