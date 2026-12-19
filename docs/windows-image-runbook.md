@@ -12,8 +12,18 @@ herstellen und die Kette real durchspielen.
 ## 0. Zutaten (vorhanden)
 
 - `iso/Win10_22H2_English_x64v1.iso` — Installationsmedium.
-- `iso/winprov.iso` — Provisionierungs-Medium (autounattend.xml +
-  win-provision.ps1, Labor-Pubkey schon eingesetzt). Neu bauen falls noetig:
+- `iso/winprov.flp` — Antwortdatei als **Diskette** (autounattend.xml +
+  win-provision.ps1). Windows Setup durchsucht `A:\` schon in der fruehen
+  WinPE-Phase zuverlaessig; eine zweite DVD oft nicht -> sonst bleibt Setup bei
+  der Sprach-/Regionsauswahl stehen. Neu bauen falls noetig:
+  ```bash
+  dd if=/dev/zero of=iso/winprov.flp bs=512 count=2880 status=none
+  mformat -i iso/winprov.flp -f 1440 ::
+  mcopy -i iso/winprov.flp iso/winprov-media/autounattend.xml ::/autounattend.xml
+  mcopy -i iso/winprov.flp iso/winprov-media/win-provision.ps1 ::/win-provision.ps1
+  ```
+- `iso/winprov.iso` — dieselben Dateien zusaetzlich als CD (Fallback + liefert
+  win-provision.ps1 beim Erststart). Neu bauen:
   ```bash
   genisoimage -J -r -V KVRPROV -o iso/winprov.iso iso/winprov-media/
   ```

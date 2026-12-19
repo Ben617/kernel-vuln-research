@@ -18,6 +18,7 @@ set -euo pipefail
 VM="${VM:-kvr-win-build}"
 WIN_ISO="${WIN_ISO:-iso/Win10_22H2_English_x64v1.iso}"
 PROV_ISO="${PROV_ISO:-iso/winprov.iso}"
+PROV_FLP="${PROV_FLP:-iso/winprov.flp}"
 DISK="${DISK:-iso/windows10.vmdk}"
 DISK_MB="${DISK_MB:-40960}"
 MEM_MB="${MEM_MB:-4096}"
@@ -25,7 +26,7 @@ CPUS="${CPUS:-2}"
 SSH_PORT="${SSH_PORT:-2222}"
 GUI="${GUI:-1}"   # 1 = sichtbar (empfohlen fuer den ersten Lauf), 0 = headless
 
-for f in "$WIN_ISO" "$PROV_ISO"; do
+for f in "$WIN_ISO" "$PROV_ISO" "$PROV_FLP"; do
     [ -f "$f" ] || { echo "Fehlt: $f" >&2; exit 1; }
 done
 if VBoxManage showvminfo "$VM" >/dev/null 2>&1; then
@@ -50,6 +51,11 @@ VBoxManage storagectl "$VM" --name SATA --add sata --controller IntelAhci --port
 VBoxManage storageattach "$VM" --storagectl SATA --port 0 --device 0 --type hdd --medium "$DISK"
 VBoxManage storageattach "$VM" --storagectl SATA --port 1 --device 0 --type dvddrive --medium "$WIN_ISO"
 VBoxManage storageattach "$VM" --storagectl SATA --port 2 --device 0 --type dvddrive --medium "$PROV_ISO"
+# Antwortdatei zusaetzlich als Diskette: Windows Setup durchsucht A:\ schon in der
+# fruehen WinPE-Phase zuverlaessig nach autounattend.xml (eine zweite DVD oft
+# nicht -> sonst bleibt Setup bei der Sprach-/Regionsauswahl stehen).
+VBoxManage storagectl "$VM" --name Floppy --add floppy
+VBoxManage storageattach "$VM" --storagectl Floppy --port 0 --device 0 --type fdd --medium "$PROV_FLP"
 
 echo "== VM starten (GUI=$GUI) =="
 if [ "$GUI" = "1" ]; then
