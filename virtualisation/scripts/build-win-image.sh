@@ -27,6 +27,12 @@ DISK_MB="${DISK_MB:-40960}"
 MEM_MB="${MEM_MB:-4096}"
 CPUS="${CPUS:-2}"
 SSH_PORT="${SSH_PORT:-2222}"
+# COM1 wird in eine Datei geschrieben (NICHT disconnected lassen): die
+# Provisionierung setzt "bcdedit /set debug on" + seriellen Kernel-Debug-Port.
+# Bootet die VM danach mit unverbundenem COM1, haengt der Boot frueh beim
+# Windows-Logo (die Kernel-Debugger-Init findet keinen Gegenpart). Der
+# Datei-Modus blockiert nie und faengt zugleich serielle Bugcheck-Ausgabe ab.
+COM1_LOG="${COM1_LOG:-iso/kvr-win-com1.log}"
 GUI="${GUI:-1}"   # 1 = sichtbar (empfohlen fuer den ersten Lauf), 0 = headless
 
 for f in "$WIN_ISO" "$PROV_ISO" "$PROV_FLP"; do
@@ -50,7 +56,7 @@ VBoxManage modifyvm "$VM" \
     --memory "$MEM_MB" --cpus "$CPUS" --vram 128 \
     --graphicscontroller vboxsvga --audio-driver none \
     --nic1 nat --natpf1 "ssh,tcp,,${SSH_PORT},,22" \
-    --uart1 0x3F8 4 --uartmode1 disconnected \
+    --uart1 0x3F8 4 --uartmode1 file "$COM1_LOG" \
     --boot1 disk --boot2 dvd --boot3 none --boot4 none
 
 echo "== Platte + Controller =="

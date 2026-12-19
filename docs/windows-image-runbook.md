@@ -48,10 +48,42 @@ bash virtualisation/scripts/build-win-image.sh
 ```
 
 Legt die VM `kvr-win-build` an (SATA-Platte `iso/windows10.vmdk`, NAT mit
-SSH-Weiterleitung 127.0.0.1:2222 -> 22) und startet sie **sichtbar** (GUI) — beim
-ersten, noch nicht validierten Lauf willst du zusehen koennen. Die Installation
-laeuft unbeaufsichtigt (~20-40 min, mehrere Neustarts), legt den Admin-Nutzer
-`kvr` an und fuehrt beim Erststart `win-provision.ps1` aus.
+SSH-Weiterleitung 127.0.0.1:2222 -> 22, COM1 in eine Datei) und startet sie
+**sichtbar** (GUI). Die Windows-**Installation** laeuft voll unbeaufsichtigt
+(~15 min, mehrere Neustarts) und legt den Admin-Nutzer `kvr` an.
+
+### OOBE ueberspringen: Audit-Modus (einmaliger Handgriff)
+
+Dieses Win10-22H2-Image ignoriert die klassischen OOBE-Skip-Einstellungen der
+Antwortdatei (`SkipMachineOOBE`, `International-Core`, `Hide*`): die
+`oobeSystem`-Phase wird zwar verarbeitet (`unattend.xml` ist nach
+`C:\Windows\Panther\` kopiert, `wasPassProcessed="true"`) und erstellt das
+`kvr`-Konto, aber der moderne OOBE (CloudExperienceHost) zeigt die Seiten
+**"Let's start with region"** und die Tastaturauswahl trotzdem interaktiv an.
+Zuverlaessiger Weg ist Microsofts eigener Mechanismus zum Anpassen eines Images
+ohne OOBE — der **Audit-Modus**:
+
+1. Sobald die VM bei **"Let's start with region. Is this right?"** steht:
+   **Strg+Umschalt+F3** druecken. Windows startet neu direkt in den Audit-Modus
+   (Auto-Login als Administrator-Kontext, kein OOBE — auch bei spaeteren Boots).
+2. Auf dem Desktop den **Sysprep-Dialog** mit *Cancel* schliessen (NICHT
+   sysprepen — das wuerde die OOBE neu ausloesen), eine etwaige Netzwerk-Abfrage
+   mit *No* wegklicken.
+3. **Erhoehte PowerShell** oeffnen (Start -> "powershell" -> Rechtsklick -> als
+   Administrator; UAC mit *Yes*) und `win-provision.ps1` von der winprov-DVD
+   starten:
+   ```powershell
+   Set-ExecutionPolicy Bypass -Scope Process -Force
+   $s = Get-ChildItem D:\,E:\ -Filter win-provision.ps1 -EA Ignore |
+        Select-Object -First 1 -ExpandProperty FullName
+   & $s
+   ```
+   Das installiert OpenSSH (+ Key in `administrators_authorized_keys`, gilt fuer
+   jeden Admin inkl. `kvr`), Python und setzt Test-Signing. Ende-Meldung:
+   *"kvr-Windows-Provisionierung abgeschlossen. Neustart empfohlen"*.
+
+Das Image bleibt dauerhaft im Audit-Modus (fuer eine Wegwerf-Labor-VM ok): bei
+jedem Boot kommt es ohne OOBE hoch, `sshd` startet als Dienst automatisch.
 
 **Fortschritt pruefen**, bis SSH antwortet:
 
@@ -68,13 +100,21 @@ ssh -p 2222 -i ~/.ssh/kvr_vm kvr@127.0.0.1 "python --version; bcdedit | findstr 
 
 Erwartung: Python-Version + `testsigning Yes`.
 
-### Wenn die Installation haengt oder nicht unbeaufsichtigt durchlaeuft
-Die `autounattend.xml` ist bis hier **nicht real erprobt** — rechne mit ein, zwei
-Korrekturrunden. Typische Stellen: Setup findet die autounattend.xml auf dem
-zweiten DVD nicht (dann Inhalt von `iso/winprov-media/` auf einen FAT-USB-Stick
-legen und diesen statt `winprov.iso` anhaengen), oder ein Partitions-/Produkt-
-schluessel-Schritt haelt an (Meldung in der GUI lesen, `autounattend-win10.xml`
-anpassen, ISO neu bauen, VM `unregistervm --delete` und Schritt 1 wiederholen).
+### Bekannte Stolpersteine (alle geloest)
+- **Boot haengt nach der Provisionierung am Windows-Logo** (kein SSH): Die
+  Provisionierung setzt `bcdedit /set debug on` + seriellen Kernel-Debug-Port
+  (COM1). Bootet die VM mit **unverbundenem** COM1, haengt die
+  Debugger-Initialisierung frueh. Deshalb setzt `build-win-image.sh` COM1 auf
+  `--uartmode1 file` (`iso/kvr-win-com1.log`). Der Orchestrator-Lauf (Schritt 3)
+  verdrahtet COM1 automatisch auf `guest.serial_log` (Backend `serial_argv`);
+  nur von Hand gestartete VMs muss man selbst so verdrahten, sonst booten sie
+  nicht.
+- **Setup bleibt bei Sprach-/Regionsauswahl stehen** (ganz am Anfang, nicht die
+  OOBE-Region): Antwortdatei nicht in der ISO-Wurzel -> ISO wie in Schritt 0 neu
+  bauen (eingebettete `/Autounattend.xml`).
+- **OOBE-Region/Tastatur interaktiv**: erwartet, siehe Audit-Modus oben.
+- Korrekturrunde noetig: `VBoxManage unregistervm kvr-win-build --delete`,
+  `rm -f iso/windows10.vmdk`, dann Schritt 1 wiederholen.
 
 ## 2. Build-Tools im Gast installieren (Voraussetzung fuer W2)
 
