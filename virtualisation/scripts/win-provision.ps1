@@ -42,6 +42,13 @@ wmic recoveros set DebugInfoType = 3 | Out-Null          # 3 = Small memory dump
 wmic recoveros set AutoReboot = True | Out-Null
 New-Item -ItemType Directory -Force -Path "C:\Windows\Minidump" | Out-Null
 
+# 5b) Kernel-Debug-Ausgabe auf COM1, damit der Bugcheck-Text zusaetzlich auf der
+#     seriellen Konsole landet (Orchestrator liest sie per _harvest_serial_crashes
+#     -> extract_bugchecks). Der Minidump bleibt der verlaessliche Primaer-Pfad;
+#     sollte der Boot mit aktivem Debug haengen, diese zwei Zeilen entfernen.
+bcdedit /dbgsettings serial debugport:1 baudrate:115200 | Out-Null
+bcdedit /set debug on | Out-Null
+
 # 6) Python 3 (fuer das kvr-venv im Gast) still installieren.
 $py = "python-3.12.7-amd64.exe"
 $url = "https://www.python.org/ftp/python/3.12.7/$py"

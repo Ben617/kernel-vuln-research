@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Golden-Image-Bau fuer den Windows-Teil: eine VirtualBox-VM anlegen, die die
+# Win10-22H2-ISO zusammen mit der Provisionierungs-ISO (autounattend.xml +
+# win-provision.ps1) bootet und unbeaufsichtigt installiert.
+#
+# EINMALIG auszufuehren. Danach ist die erzeugte Platte das Basis-Image fuer den
+# Orchestrator: virtualisation/main.py --os windows --image <VMDK> ... Der
+# Orchestrator klont das Image pro Lauf, die Build-VM bleibt also unveraendert
+# liegen (nur ausgeschaltet lassen, waehrend ein Lauf klont).
+#
+# ⚠️ Nur im isolierten Testlabor. Die Provisionierung aktiviert Test-Signing und
+#    oeffnet SSH; das installierte Image ist ein absichtlich schwaches Fuzzing-Ziel.
+#
+# Voraussetzungen: VBoxManage; iso/Win10_22H2_English_x64v1.iso; iso/winprov.iso
+# (bauen mit: genisoimage -J -r -V KVRPROV -o iso/winprov.iso iso/winprov-media/).
+set -euo pipefail
+
+VM="${VM:-kvr-win-build}"
+WIN_ISO="${WIN_ISO:-iso/Win10_22H2_English_x64v1.iso}"
+PROV_ISO="${PROV_ISO:-iso/winprov.iso}"
+DISK="${DISK:-iso/windows10.vmdk}"
+DISK_MB="${DISK_MB:-40960}"
+MEM_MB="${MEM_MB:-4096}"
+CPUS="${CPUS:-2}"
+SSH_PORT="${SSH_PORT:-2222}"
+GUI="${GUI:-1}"   # 1 = sichtbar (empfohlen fuer den ersten Lauf), 0 = headless
+
+for f in "$WIN_ISO" "$PROV_ISO"; do
+    [ -f "$f" ] || { echo "Fehlt: $f" >&2; exit 1; }
+done
+if VBoxManage showvminfo "$VM" >/dev/null 2>&1; then
+    echo "VM '$VM' existiert bereits. Erst entfernen:" >&2
+    echo "  VBoxManage unregistervm '$VM' --delete" >&2
+    exit 1
+fi
+[ -f "$DISK" ] && { echo "Platte $DISK existiert schon - erst loeschen." >&2; exit 1; }
+
+echo "== VM '$VM' anlegen =="
+VBoxManage createvm --name "$VM" --ostype Windows10_64 --register
+VBoxManage modifyvm "$VM" \
+    --memory "$MEM_MB" --cpus "$CPUS" --vram 128 \
+    --graphicscontroller vboxsvga --audio-driver none \
+    --nic1 nat --natpf1 "ssh,tcp,,${SSH_PORT},,22" \
+    --uart1 0x3F8 4 --uartmode1 disconnected \
+    --boot1 dvd --boot2 disk --boot3 none --boot4 none
+
+echo "== Platte + Controller =="
+VBoxManage createmedium disk --filename "$DISK" --size "$DISK_MB" --format VMDK
+VBoxManage storagectl "$VM" --name SATA --add sata --controller IntelAhci --portcount 4
+VBoxManage storageattach "$VM" --storagectl SATA --port 0 --device 0 --type hdd --medium "$DISK"
+VBoxManage storageattach "$VM" --storagectl SATA --port 1 --device 0 --type dvddrive --medium "$WIN_ISO"
+VBoxManage storageattach "$VM" --storagectl SATA --port 2 --device 0 --type dvddrive --medium "$PROV_ISO"
+
+echo "== VM starten (GUI=$GUI) =="
+if [ "$GUI" = "1" ]; then
+    VBoxManage startvm "$VM" --type gui
+else
+    VBoxManage startvm "$VM" --type headless
+fi
+
+cat <<EOF
+
+VM '$VM' gestartet. Die unbeaufsichtigte Installation laeuft jetzt
+(~20-40 min, mehrere automatische Neustarts). Fortschritt per SSH pruefen:
+
+  ssh -p ${SSH_PORT} -i ~/.ssh/kvr_vm -o StrictHostKeyChecking=no kvr@127.0.0.1 hostname
+
+Sobald das klappt, ist W1 (Boot -> SSH -> Provisionierung) durch. Danach einmal
+die Build-Tools (VS Build Tools + WDK) im Gast installieren (s.
+docs/windows-image-runbook.md), dann VM ausschalten -> $DISK ist das Basis-Image.
+EOF
