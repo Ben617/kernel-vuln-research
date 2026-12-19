@@ -40,13 +40,18 @@ fi
 [ -f "$DISK" ] && { echo "Platte $DISK existiert schon - erst loeschen." >&2; exit 1; }
 
 echo "== VM '$VM' anlegen =="
+# Boot-Reihenfolge Platte zuerst, DVD danach: die leere Platte faellt beim
+# ERSTEN Start auf die DVD zurueck (Installer laeuft), nach der Installation
+# bootet die nun bootfaehige Platte -> keine Endlos-Schleife (die unbeaufsichtigte
+# ISO bootet ohne "Press any key" sonst bei JEDEM Neustart neu von der DVD und
+# wischt per WillWipeDisk die Platte).
 VBoxManage createvm --name "$VM" --ostype Windows10_64 --register
 VBoxManage modifyvm "$VM" \
     --memory "$MEM_MB" --cpus "$CPUS" --vram 128 \
     --graphicscontroller vboxsvga --audio-driver none \
     --nic1 nat --natpf1 "ssh,tcp,,${SSH_PORT},,22" \
     --uart1 0x3F8 4 --uartmode1 disconnected \
-    --boot1 dvd --boot2 disk --boot3 none --boot4 none
+    --boot1 disk --boot2 dvd --boot3 none --boot4 none
 
 echo "== Platte + Controller =="
 VBoxManage createmedium disk --filename "$DISK" --size "$DISK_MB" --format VMDK
