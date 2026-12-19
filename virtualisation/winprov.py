@@ -93,5 +93,16 @@ def driver_remote_path(driver_script: str) -> str:
 
 
 def driver_setup_cmd(remote_path: str) -> str:
-    """Hochgeladenes Treiber-Setup-Skript im Gast ausfuehren (PowerShell)."""
-    return _ps(f"& '{remote_path}'")
+    """Hochgeladenes Treiber-Setup-Skript im Gast ausfuehren (PowerShell).
+
+    ``Set-ExecutionPolicy -Scope Process Bypass``: die per scp hochgeladene .ps1
+    liefe sonst gegen die Standard-ExecutionPolicy (Restricted/RemoteSigned) -
+    "running scripts is disabled on this system". Prozess-Scope braucht kein
+    Admin, ist nicht persistent, und das Skript laeuft in DIESER Session, sodass
+    seine Fehler (throw / ErrorActionPreference=Stop) als Exit != 0 durchschlagen
+    und der Orchestrator einen Fehlschlag erkennt.
+    """
+    return _ps(
+        "Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; "
+        f"& '{remote_path}'"
+    )

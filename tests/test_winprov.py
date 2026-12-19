@@ -64,4 +64,8 @@ def test_default_remote_dir_is_windows_home():
 def test_driver_remote_path_and_setup_cmd():
     p = winprov.driver_remote_path("virtualisation/scripts/setup-hevd-win.ps1")
     assert p == "C:/Users/kvr/setup-hevd-win.ps1"
-    assert winprov.driver_setup_cmd(p) == "$ErrorActionPreference='Stop'; & 'C:/Users/kvr/setup-hevd-win.ps1'"
+    assert winprov.driver_setup_cmd(p) == (
+        "$ErrorActionPreference='Stop'; "
+        "Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; "
+        "& 'C:/Users/kvr/setup-hevd-win.ps1'"
+    )
