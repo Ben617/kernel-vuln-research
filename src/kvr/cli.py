@@ -24,7 +24,7 @@ from kvr.core.session import Session
 from kvr.fuzzing.corpus import Corpus
 from kvr.fuzzing.scheduler import minimize_corpus
 from kvr.logging_setup import setup_logging
-from kvr.reporting.report import write_report
+from kvr.reporting.report import write_report, write_summary
 from kvr.targets import available_targets
 from kvr.triage import analyzer
 from kvr.triage.crash import Crash
@@ -151,13 +151,54 @@ def triage(
 
 @app.command()
 def report(
-    crash: Path = typer.Option(..., "--crash", help="Pfad zur <id>.json des Crashes."),
+    crash: Path | None = typer.Option(
+        None, "--crash", help="Pfad zur <id>.json eines einzelnen Crashes."
+    ),
+    all_crashes: bool = typer.Option(
+        False, "--all", help="Alle Crashes triagieren + Einzelreports + Uebersicht."
+    ),
+    recon_src: Path | None = typer.Option(
+        None, "--recon-src",
+        help="Treiber-Quellen/-Verzeichnis fuer den statischen Recon-Querverweis.",
+    ),
     config_path: Path | None = typer.Option(None, "--config", "-c"),
 ) -> None:
-    """Markdown-Report aus einem Crash erzeugen."""
+    """Markdown-Report(s) aus Crashes erzeugen.
+
+    ``--crash`` fuer einen einzelnen Crash, ``--all`` fuer alle (deduplizierte
+    Einzelreports + ``report-summary.md``). ``--recon-src`` blendet passende
+    statische Heuristik-Zeiger der Fehlerfunktion als Querverweis ein.
+    """
     session = _load(config_path)
+    eng = session.config.engagement
+
+    findings = None
+    if recon_src:
+        from kvr.recon.source import recon_sources
+        findings = recon_sources([str(recon_src)]).findings
+
+    if all_crashes:
+        tri = session.config.triage
+        crashes = analyzer.triage_dir(
+            session.crashes_dir, dedup=tri.dedup, min_severity=tri.min_severity
+        )
+        if not crashes:
+            console.print("[yellow]Keine passenden Crashes gefunden.[/]")
+            raise typer.Exit()
+        counts = analyzer.dedup_counts(session.crashes_dir)
+        for c in crashes:
+            write_report(c, eng, session.reports_dir, findings)
+        spath = write_summary(crashes, eng, session.reports_dir, counts=counts)
+        console.print(
+            f"[green]{len(crashes)} Einzelreport(s) + Uebersicht geschrieben:[/] {spath}"
+        )
+        return
+
+    if crash is None:
+        console.print("[red]--crash <datei> oder --all angeben.[/]")
+        raise typer.Exit(code=2)
     obj = analyzer.analyze(Crash.from_meta_file(crash))
-    path = write_report(obj, session.config.engagement, session.reports_dir)
+    path = write_report(obj, eng, session.reports_dir, findings)
     console.print(f"[green]Report geschrieben:[/] {path}")
 
 

@@ -79,3 +79,13 @@ def test_null_deref_probably_not_exploitable():
 def test_unknown_when_no_rule_matches():
     c = analyzer.analyze(_crash("etwas ganz Unspezifisches"))
     assert c.exploitability == "UNKNOWN"
+
+
+def test_extract_frames_skips_kasan_prose_range():
+    # "user-memory-access in range [0x..]" ist Prosa; der echte Frame ist die
+    # RIP-Zeile mit +0x-Offset.
+    text = (
+        "KASAN: probably user-memory-access in range [0x00000000015cb2f0-0x..7]\n"
+        "RIP: 0010:trigger_arbitrary_write+0x39/0x180 [hevd]\n"
+    )
+    assert analyzer.extract_frames(text) == ["trigger_arbitrary_write"]

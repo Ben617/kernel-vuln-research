@@ -47,6 +47,13 @@ class Finding:
     detail: str
     line: int
     snippet: str
+    function: str | None = None  # umgebende Funktion (fuer Report-Querverweis)
+
+
+# Funktionskopf auf Spaltenebene 0: Rueckgabetyp ... name(args) [ {]. Bewusst grob
+# (keine mehrzeiligen Signaturen) – reicht fuer die Zuordnung Finding -> Funktion.
+_FUNC_RE = re.compile(r"^[A-Za-z_][\w\s\*]*?\b(\w+)\s*\([^;]*\)\s*\{?\s*$")
+_FUNC_KEYWORDS = {"if", "for", "while", "switch", "return", "sizeof", "do"}
 
 
 def _is_user_controlled_size(expr: str) -> bool:
@@ -61,25 +68,29 @@ def _is_user_controlled_size(expr: str) -> bool:
 def scan_heuristics(text: str) -> list[Finding]:
     """Quelltext zeilenweise auf auffaellige Muster pruefen (Zeiger, kein Beweis)."""
     findings: list[Finding] = []
+    current_func: str | None = None
     for lineno, raw in enumerate(text.splitlines(), start=1):
+        fm = _FUNC_RE.match(raw)
+        if fm and fm.group(1) not in _FUNC_KEYWORDS:
+            current_func = fm.group(1)
         line = raw.strip()
         if not line or line.startswith(("//", "*", "#")):
             continue
         for kind, detail, pattern in _PATTERNS:
             if pattern.search(line):
-                findings.append(Finding(kind, detail, lineno, line))
+                findings.append(Finding(kind, detail, lineno, line, current_func))
         alloc = _ALLOC_RE.search(line)
         if alloc and _is_user_controlled_size(alloc.group(2)):
             findings.append(Finding(
                 "alloc-size",
                 "Allokationsgroesse evtl. nutzergesteuert – Integer-Overflow moeglich.",
-                lineno, line,
+                lineno, line, current_func,
             ))
         if _BUFFER_RE.search(line):
             findings.append(Finding(
                 "fixed-buffer",
                 "Feste Puffergroesse – Ueberlauf-Ziel; Groesse ins Dictionary.",
-                lineno, line,
+                lineno, line, current_func,
             ))
     return findings
 

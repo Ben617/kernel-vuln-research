@@ -83,11 +83,19 @@ def classify_exploitability(text: str) -> str:
     return "UNKNOWN"
 
 
+# Woerter, die nach "in ..." in Sanitizer-Prosa stehen, aber keine Frames sind,
+# z.B. KASAN "... user-memory-access in range [0x..]".
+_FRAME_STOPWORDS = {"range", "size", "the", "task", "addr", "section", "cache", "kernel"}
+
+
 def extract_frames(text: str, limit: int = 5) -> list[str]:
     """Die obersten Stack-Frame-Symbole aus der Ausgabe lesen (dedupliziert)."""
     frames: list[str] = []
     for m in _FRAME_RE.finditer(text):
         sym = (m.group(1) or m.group(2) or m.group(3) or "").lower()
+        # group(1) ist das lose "in <wort>" ohne +0x-Offset -> Prosa ausfiltern.
+        if m.group(1) and sym in _FRAME_STOPWORDS:
+            continue
         if sym and sym not in frames:
             frames.append(sym)
             if len(frames) >= limit:
@@ -152,3 +160,17 @@ def triage_dir(crashes_dir: Path, dedup: bool = True, min_severity: str = "low")
 
     crashes.sort(key=lambda c: _SEVERITY_ORDER.get(c.severity, 0), reverse=True)
     return crashes
+
+
+def dedup_counts(crashes_dir: Path) -> dict[str, int]:
+    """Haeufigkeit je Dedup-Hash ueber alle Crashes (vor dem Dedup-Filter).
+
+    Fuer den Uebersichts-Report: wie viele rohe Crashes jeder eindeutige Befund
+    zusammenfasst. Nur die Signatur wird berechnet (keine volle Klassifizierung).
+    """
+    counts: dict[str, int] = {}
+    for meta in sorted(Path(crashes_dir).glob("*.json")):
+        crash = Crash.from_meta_file(meta)
+        digest = hashlib.sha1(_signature(crash).encode()).hexdigest()[:16]
+        counts[digest] = counts.get(digest, 0) + 1
+    return counts
