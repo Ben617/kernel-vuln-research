@@ -56,7 +56,7 @@ def scp_out_argv(guest: GuestConfig, remote: str, local: str) -> list[str]:
 def wait_for_ssh(
     guest: GuestConfig,
     runner: Runner,
-    attempts: int = 48,
+    attempts: int | None = None,
     probe: str = "true",
     delay: float = 5.0,
     sleep: Callable[[float], None] = time.sleep,
@@ -70,7 +70,14 @@ def wait_for_ssh(
     Host-Keys/Nutzer, installiert Pakete) brauchen gut eine Minute, daher ein
     grosszuegiges Budget. ``sleep`` ist injizierbar, damit Tests ohne Zeitverzug
     laufen (``sleep=lambda _: None``).
+
+    ``attempts=None`` waehlt das Budget nach Gast-OS: Windows-Klone brauchen beim
+    ersten Boot spuerbar laenger (Plug-and-Play fuer die frischen virtuellen
+    Geraete, aktiver Kernel-Debugger) als ein Linux-cloud-init-Boot, daher ein
+    deutlich groesseres Budget.
     """
+    if attempts is None:
+        attempts = 150 if guest.os_name == "windows" else 48
     for i in range(max(1, attempts)):
         if runner(ssh_argv(guest, probe)).ok:
             return True
