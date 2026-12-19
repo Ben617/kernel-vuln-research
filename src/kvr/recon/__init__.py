@@ -12,18 +12,30 @@ Folgephasen.
 
 from __future__ import annotations
 
+from kvr.recon.binary import recon_binary
 from kvr.recon.cstruct import CField, descriptor_struct, parse_struct, to_field_specs
-from kvr.recon.ioctl import IoctlSpec, parse_ioctl_macros
+from kvr.recon.heuristics import Finding, scan_heuristics
+from kvr.recon.ioctl import (
+    IoctlSpec,
+    decode_ioctl_code,
+    looks_like_ioctl_code,
+    parse_ioctl_macros,
+)
 from kvr.recon.source import ReconResult, recon_sources, recon_text
 
 __all__ = [
     "CField",
+    "Finding",
     "IoctlSpec",
     "ReconResult",
+    "decode_ioctl_code",
     "descriptor_struct",
+    "looks_like_ioctl_code",
     "parse_ioctl_macros",
     "parse_struct",
+    "recon_binary",
     "recon_sources",
     "recon_text",
+    "scan_heuristics",
     "to_field_specs",
 ]

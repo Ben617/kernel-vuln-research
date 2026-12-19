@@ -110,6 +110,40 @@ def _resolve_size(arg: str | None, sizes: dict[str, int]) -> int:
     return prim if prim is not None else 0
 
 
+def decode_ioctl_code(code: int, name: str | None = None) -> IoctlSpec:
+    """Einen rohen 32-bit-ioctl-Code in seine Bestandteile zerlegen (Rueckweg).
+
+    Umkehrung von :func:`_ioc` – fuer den Binaer-Extraktor, der fertige Codes aus
+    dem Disassembly zieht (dort gibt es keine Makros/Typen mehr).
+    """
+    code &= 0xFFFFFFFF
+    direction = (code >> 30) & 0x3
+    return IoctlSpec(
+        name=name or f"ioctl_0x{code:08X}",
+        type_magic=(code >> 8) & 0xFF,
+        nr=code & 0xFF,
+        size=(code >> 16) & 0x3FFF,
+        direction=_DIR_NAME[direction],
+        code=code,
+    )
+
+
+def looks_like_ioctl_code(code: int) -> bool:
+    """Heuristik: Sieht ``code`` wie ein Linux-ioctl-Code aus (_IOC-Struktur)?
+
+    Filtert zufaellige Immediate-Werte aus dem Disassembly: eine Richtung muss
+    gesetzt sein, die Groesse plausibel (< 4096) und das Typ-Byte druckbar (viele
+    Treiber nutzen ein Zeichen wie 'h'). Bewusst konservativ – lieber ein paar
+    Codes verpassen als viele Fehltreffer melden.
+    """
+    if not 0 <= code <= 0xFFFFFFFF:
+        return False
+    direction = (code >> 30) & 0x3
+    size = (code >> 16) & 0x3FFF
+    type_magic = (code >> 8) & 0xFF
+    return direction != 0 and 0 < size < 0x1000 and 0x20 <= type_magic <= 0x7E
+
+
 def parse_ioctl_macros(text: str, *, defines: dict[str, str] | None = None,
                        sizes: dict[str, int] | None = None) -> list[IoctlSpec]:
     """Alle aufloesbaren ``#define NAME _IO*(...)`` als :class:`IoctlSpec` liefern.

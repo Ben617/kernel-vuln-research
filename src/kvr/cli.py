@@ -188,8 +188,11 @@ def minimize(
 
 @app.command()
 def recon(
-    source: list[Path] = typer.Argument(
-        ..., help="Treiber-Quellen (.h/.c oder Verzeichnisse)."
+    source: list[Path] | None = typer.Argument(
+        None, help="Treiber-Quellen (.h/.c oder Verzeichnisse)."
+    ),
+    module: Path | None = typer.Option(
+        None, "--module", help="Kompiliertes .ko auswerten (Extraktor B, ohne Quellen)."
     ),
     out: Path | None = typer.Option(
         None, "--out", help="Config-Fragment hierhin schreiben (sonst nach stdout)."
@@ -198,16 +201,25 @@ def recon(
         None, "--dict", help="Zielspezifisches Dictionary hierhin schreiben."
     ),
 ) -> None:
-    """Angriffsflaeche eines Treibers statisch aus den Quellen ableiten.
+    """Angriffsflaeche eines Treibers statisch ableiten (Quellen oder .ko).
 
-    Loest ioctl-Codes, Deskriptor-Struct, Geraete-Knoten und Magic-Werte auf
-    und gibt ein Config-Fragment (+ optional Dictionary) aus. Reine Lese-
-    Analyse. Das Ergebnis ist ein VORSCHLAG – vor dem Fuzzing sichten.
+    Aus Quellen: ioctl-Codes, Deskriptor-Struct, Geraete-Knoten, Magic-Werte und
+    Heuristik-Zeiger. Aus einem ``.ko`` (``--module``): Codes aus dem Disassembly,
+    Device aus den Strings. Reine Lese-Analyse (nichts wird ausgefuehrt/geladen);
+    das Ergebnis ist ein VORSCHLAG – vor dem Fuzzing sichten.
     """
-    from kvr.recon.emit import emit_config_fragment, emit_dict
+    from kvr.recon.binary import recon_binary
+    from kvr.recon.emit import emit_config_fragment, emit_dict, emit_findings
     from kvr.recon.source import recon_sources
 
-    result = recon_sources([str(p) for p in source])
+    if module:
+        result = recon_binary(module)
+    elif source:
+        result = recon_sources([str(p) for p in source])
+    else:
+        console.print("[red]Entweder Quellen (Argument) oder --module angeben.[/]")
+        raise typer.Exit(code=2)
+
     fragment = emit_config_fragment(result)
     if out:
         out.write_text(fragment, encoding="utf-8")
@@ -218,9 +230,12 @@ def recon(
     if dict_out:
         dict_out.write_text(emit_dict(result), encoding="utf-8")
         console.print(f"[green]Dictionary geschrieben:[/] {dict_out}")
+    if result.findings:
+        console.print(emit_findings(result), markup=False, highlight=False)
     console.print(
         f"[bold]{len(result.ioctls)} ioctl-Code(s)[/], "
-        f"device={result.device or '?'}, descriptor={result.descriptor or '-'}"
+        f"device={result.device or '?'}, descriptor={result.descriptor or '-'}, "
+        f"{len(result.findings)} Heuristik-Zeiger"
     )
     for note in result.notes:
         console.print(f"[yellow]Hinweis:[/] {note}")

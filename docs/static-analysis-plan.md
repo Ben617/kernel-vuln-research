@@ -85,9 +85,10 @@ src/kvr/recon/
   __init__.py
   ioctl.py       # _IO*-Makros parsen -> IoctlSpec(code, dir, size, nr)
   structs.py     # C-struct -> FieldSpec-Liste (passt zu fuzzing/structure.py)
-  source.py      # Extraktor A (Quellen -> Specs)
-  binary.py      # Extraktor B (.ko -> Specs), via objdump/nm
-  emit.py        # Specs -> config-Fragment (yaml) + dict + seeds
+  source.py      # Extraktor A (Quellen -> Specs) + Heuristik-Lauf
+  binary.py      # Extraktor B (.ko -> Specs), via objdump
+  heuristics.py  # Phase 4: auffaellige Muster -> Priorisierungs-Zeiger
+  emit.py        # Specs -> config-Fragment (yaml) + dict + findings-Report
 ```
 
 `IoctlSpec`/`FieldSpec` sind reine Datenklassen und direkt unit-testbar
@@ -107,14 +108,25 @@ src/kvr/recon/
    Eingabe-Struct -> `fuzzing.structure`-Layout fuer den feld-bewussten Mutator
    (`len`/`bytes`-Felder, `of`-Bezug). Round-Trip gegen die echte Config/den
    echten Dictionary-Parser getestet.
-3. **Extraktor B (Binary)** — offen. Symbole/Strings aus dem `.ko`, dann
-   Disassembly der `*_ioctl`-Switch -> Codes. Fuer Closed-Source-Ziele.
-4. **Heuristik-Kandidaten** (optional) — offen. Offensichtliche Muster markieren
-   (ungepruefte `copy_from_user`-Groesse, fehlende Bereichspruefung) als
-   Priorisierungs-Hinweis fuer den Fuzzer — nie als "Bug-Beweis", nur als Zeiger.
+3. ~~**Extraktor B (Binary)**~~ — **erledigt**. Fuer Closed-Source-Ziele:
+   Geraete-Knoten aus den Strings (`/dev/...`, reine Python-`strings`), ioctl-Codes
+   aus dem Disassembly (`objdump -d`, Immediates aus `cmp`/`sub` -> `_IOC`-Plausibilitaet
+   per `looks_like_ioctl_code` -> `decode_ioctl_code`). Umgesetzt in
+   `src/kvr/recon/binary.py`, CLI `kvr recon --module <.ko>`. `objdump` ist eine
+   duenne, injizierbare IO-Schicht; die Auswertung ist rein getestet
+   (`test_recon_binary.py`). Nur lesend – das Modul wird nie geladen.
+4. ~~**Heuristik-Kandidaten**~~ — **erledigt**. `scan_heuristics` (in
+   `src/kvr/recon/heuristics.py`) markiert auffaellige Muster
+   (`copy_from_user`, ungebundene `memcpy`/`strcpy`, `get_user`,
+   nutzergesteuerte `kmalloc`-Groesse, feste Puffergroessen) als
+   Priorisierungs-**Zeiger** – nie als Bug-Beweis. Feste Puffergroessen fliessen
+   zusaetzlich ins Dictionary (`emit_dict`), der Report kommt ueber
+   `emit_findings`. Quellenbasiert, in `recon_text` eingehaengt
+   (`test_recon_heuristics.py`).
 
-Jede Phase ist ein eigener Branch. **1 und 2 sind umgesetzt** (quellenbasiert) und
-bringen den Grossteil des Nutzens; 3 und 4 bleiben als Ausbau.
+Jede Phase ist ein eigener Branch. **Alle vier Phasen sind umgesetzt** – 1/2
+quellenbasiert (Codes/Structs/Device), 3 fuer Closed-Source (`.ko`), 4 als
+Heuristik-Zeiger fuer die Fuzzer-Priorisierung.
 
 ## Abgrenzung / Grenzen
 

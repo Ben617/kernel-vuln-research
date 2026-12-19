@@ -7,6 +7,7 @@ Dictionary nach ``dicts/<ziel>.txt`` (Format wie ``fuzzing/dictionary.py``).
 
 from __future__ import annotations
 
+from kvr.recon.heuristics import buffer_sizes
 from kvr.recon.ioctl import parse_int
 from kvr.recon.source import ReconResult
 
@@ -80,4 +81,25 @@ def emit_dict(result: ReconResult) -> str:
         lines += ["", "# numerische #defines (Groessen/Magics)"]
         for token in numeric:
             add(token)
+
+    # Feste Puffergroessen aus den Heuristiken (Ueberlauf-Grenzen).
+    sizes = buffer_sizes(result.findings)
+    if sizes:
+        lines += ["", "# feste Puffergroessen (Heuristik) + knapp darueber"]
+        for size in sizes:
+            add(f"0x{size:X}")
+            add(f"0x{size + 1:X}")
+    return "\n".join(lines) + "\n"
+
+
+def emit_findings(result: ReconResult) -> str:
+    """Heuristik-Zeiger als lesbaren Report (kein Bug-Beweis, nur Prioritaet)."""
+    if not result.findings:
+        return "# Keine Heuristik-Treffer.\n"
+    lines = [
+        "# Heuristik-Zeiger (PRIORITAET, kein Bug-Beweis) – vor dem Fuzzing sichten:",
+    ]
+    for f in result.findings:
+        lines.append(f"#   [{f.kind}] Zeile {f.line}: {f.detail}")
+        lines.append(f"#       {f.snippet}")
     return "\n".join(lines) + "\n"

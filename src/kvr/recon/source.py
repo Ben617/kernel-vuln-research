@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from kvr.recon.cstruct import descriptor_struct, parse_struct, struct_sizes, to_field_specs
+from kvr.recon.heuristics import Finding, scan_heuristics
 from kvr.recon.ioctl import IoctlSpec, parse_ioctl_macros
 
 _SOURCE_SUFFIXES = {".h", ".c", ".hpp", ".cc", ".cpp"}
@@ -37,6 +38,7 @@ class ReconResult:
     descriptor: list[str] = field(default_factory=list)  # ioctl_struct-Vokabel
     field_specs: list[dict[str, object]] = field(default_factory=list)  # Mutator-Layout
     defines: dict[str, str] = field(default_factory=dict)
+    findings: list[Finding] = field(default_factory=list)  # Heuristik-Zeiger
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -75,6 +77,7 @@ def recon_text(text: str) -> ReconResult:
     ioctls = parse_ioctl_macros(text, defines=defines, sizes=sizes)
     result = ReconResult(
         device=_detect_device(text), ioctls=ioctls, defines=defines,
+        findings=scan_heuristics(text),
     )
 
     if not ioctls:
