@@ -173,6 +173,17 @@ def test_remote_setup_script_linux_uses_sudo():
     assert "sudo ./.venv/bin/kvr fuzz --os linux" in s
 
 
+def test_remote_scripts_dispatch_to_windows():
+    # Unter Windows liefern die Builder PowerShell statt Bash (kein sudo/apt).
+    win = ToolPipeline(os_name="windows", remote_dir="C:/Users/kvr/kvr")
+    inst = remote_install_script(win)
+    assert "python -m venv .venv" in inst and "sudo" not in inst
+    fuzz = remote_fuzz_script(win)
+    assert "kvr.exe' fuzz --os windows" in fuzz
+    tri = remote_triage_script(win)
+    assert "kvr.exe' triage" in tri and "report --crash" in tri
+
+
 def test_tar_argv_excludes_runtime_dirs():
     argv = tar_argv("/proj")
     assert "--exclude=.git" in argv
@@ -202,6 +213,27 @@ def test_orchestrate_runs_full_sequence_with_recording_runner(tmp_path):
     assert "scp" in progs                 # copy in/out
     # destroy lief (poweroff + unregister) am Ende.
     assert any("poweroff" in c for c in runner.calls)
+
+
+def test_orchestrate_windows_skips_cloudinit_and_uses_powershell(tmp_path):
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    guest = GuestConfig(image="windows10.vmdk", name="w", ssh_port=2222)
+    result = orchestrate(
+        backend, guest, ToolPipeline(os_name="windows", remote_dir="C:/Users/kvr/kvr"),
+        runner, project_root=".", results_dir=str(tmp_path / "out"),
+    )
+    assert result.ok
+    flat = [" ".join(c) for c in runner.calls]
+    joined = "\n".join(flat)
+    # Windows: kein cloud-init-Seed, kein cloud-init-Wait.
+    assert "genisoimage" not in joined and "cloud-init status --wait" not in joined
+    assert guest.seed_iso is None
+    # Gast-Kommandos laufen als PowerShell.
+    assert "New-Item -ItemType Directory" in joined
+    assert "kvr.exe' fuzz --os windows" in joined
+    # Serielle Konsole fuer Bugcheck-Capture ist aktiv (kein Demo-Ziel).
+    assert guest.serial_log is not None
 
 
 def test_orchestrate_keep_skips_destroy(tmp_path):

@@ -30,7 +30,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from virtualisation import cloudinit, ssh
+from virtualisation import cloudinit, ssh, winprov
 from virtualisation.backends import get_backend
 from virtualisation.backends.kvm import KvmBackend
 from virtualisation.base import (
@@ -66,8 +66,9 @@ def tar_argv(project_root: str, out: str = TARBALL) -> list[str]:
 
 
 def _sudo_prefix(pipeline: ToolPipeline) -> str:
-    # Echtes Fuzzing (``--os linux``) braucht root (``/dev/kmsg``, KCOV); Demo nicht.
-    return "" if pipeline.os_name == "demo" else "sudo "
+    # Echtes Linux-Fuzzing (``--os linux``) braucht root (``/dev/kmsg``, KCOV);
+    # Demo nicht, Windows kennt kein sudo (Elevation ueber das Admin-Konto).
+    return "sudo " if pipeline.os_name == "linux" else ""
 
 
 def _kernel_version_from_debs(kernel_debs: list[str] | None) -> str | None:
@@ -116,6 +117,8 @@ def _grub_default_cmd(kver: str) -> str:
 
 def remote_install_script(pipeline: ToolPipeline) -> str:
     """kvr im Gast entpacken und installieren (einmalig, vor dem Fuzzing)."""
+    if winprov.is_windows(pipeline):
+        return winprov.install_script(pipeline)
     d = shlex.quote(pipeline.remote_dir)
     return (
         "set -e; "
@@ -134,6 +137,8 @@ def remote_install_script(pipeline: ToolPipeline) -> str:
 
 def remote_fuzz_script(pipeline: ToolPipeline) -> str:
     """Nur die Fuzzing-Schleife (laedt einen vorhandenen Korpus und setzt fort)."""
+    if winprov.is_windows(pipeline):
+        return winprov.fuzz_script(pipeline)
     d = shlex.quote(pipeline.remote_dir)
     cov = " --coverage" if pipeline.coverage else ""
     return (
@@ -146,6 +151,8 @@ def remote_fuzz_script(pipeline: ToolPipeline) -> str:
 
 def remote_triage_script(pipeline: ToolPipeline) -> str:
     """Gesammelte Crashes triagieren und einen Report erzeugen."""
+    if winprov.is_windows(pipeline):
+        return winprov.triage_script(pipeline)
     d = shlex.quote(pipeline.remote_dir)
     sudo = _sudo_prefix(pipeline)
     return (
@@ -328,20 +335,25 @@ def orchestrate(
         steps.append(res)
         return res.ok
 
+    is_win = winprov.is_windows(pipeline)
+
     # 0) cloud-init-Seed bauen (user-data/meta-data -> seed.iso) und am Gast
     #    hinterlegen. Im Dry-Run werden keine Dateien geschrieben, nur der Plan.
-    seed_iso = str(Path(results_dir) / "seed.iso")
-    ud_path = str(Path(results_dir) / "user-data")
-    md_path = str(Path(results_dir) / "meta-data")
-    nc_path = str(Path(results_dir) / "network-config")
-    pubkey = cloudinit.read_pubkey(pubkey_path)
-    if not dry_run:
-        ud_path, md_path, nc_path = cloudinit.write_seed_files(
-            results_dir, guest.ssh_user, pubkey, guest.name,
-        )
-    if not record(runner(cloudinit.genisoimage_argv(ud_path, md_path, seed_iso, nc_path))):
-        return OrchestrationResult(backend.name, steps, results_dir, ok=False)
-    guest.seed_iso = seed_iso
+    #    Windows nutzt kein cloud-init: dort ist das Golden-Image bereits per
+    #    autounattend.xml provisioniert (OpenSSH + Schluessel), also kein Seed.
+    if not is_win:
+        seed_iso = str(Path(results_dir) / "seed.iso")
+        ud_path = str(Path(results_dir) / "user-data")
+        md_path = str(Path(results_dir) / "meta-data")
+        nc_path = str(Path(results_dir) / "network-config")
+        pubkey = cloudinit.read_pubkey(pubkey_path)
+        if not dry_run:
+            ud_path, md_path, nc_path = cloudinit.write_seed_files(
+                results_dir, guest.ssh_user, pubkey, guest.name,
+            )
+        if not record(runner(cloudinit.genisoimage_argv(ud_path, md_path, seed_iso, nc_path))):
+            return OrchestrationResult(backend.name, steps, results_dir, ok=False)
+        guest.seed_iso = seed_iso
 
     # 0b) Pro-Lauf-Arbeitskopie des Images: die VM bootet einen Klon, sodass das
     #     Basis-Image unveraendert bleibt (cloud-init laeuft jeden Lauf frisch).
@@ -376,10 +388,11 @@ def orchestrate(
     #      Erststarts einen Shutdown-Inhibitor). '|| true' -> Schritt bricht
     #      nicht ab, falls cloud-init fehlt. (Fuer die kvr-Installation weiter
     #      unten ist der Wait zusaetzlich in remote_install_script enthalten.)
-    record(ssh.run_in_guest(
-        guest, runner,
-        "command -v cloud-init >/dev/null && sudo cloud-init status --wait || true",
-    ))
+    if not is_win:
+        record(ssh.run_in_guest(
+            guest, runner,
+            "command -v cloud-init >/dev/null && sudo cloud-init status --wait || true",
+        ))
 
     # 2a) Optional: KASAN/KCOV-Kernel installieren und hineinbooten. Mehrere
     #     .deb sind erlaubt (z.B. linux-image + linux-headers – Letztere werden
@@ -413,9 +426,14 @@ def orchestrate(
     # 2b) Optional: Zieltreiber im Gast bauen/laden – auf dem FINALEN Kernel
     #     (nach einem evtl. Kernel-Reboot), z.B. den verwundbaren kvr_vuln.
     if driver_script:
-        remote_drv = f"/tmp/{Path(driver_script).name}"
-        record(ssh.copy_in(guest, runner, driver_script, remote_drv))
-        record(ssh.run_in_guest(guest, runner, f"sudo bash {shlex.quote(remote_drv)}"))
+        if is_win:
+            remote_drv = winprov.driver_remote_path(driver_script)
+            record(ssh.copy_in(guest, runner, driver_script, remote_drv))
+            record(ssh.run_in_guest(guest, runner, winprov.driver_setup_cmd(remote_drv)))
+        else:
+            remote_drv = f"/tmp/{Path(driver_script).name}"
+            record(ssh.copy_in(guest, runner, driver_script, remote_drv))
+            record(ssh.run_in_guest(guest, runner, f"sudo bash {shlex.quote(remote_drv)}"))
 
     # 2c) Snapshot fuer den einfachen Lauf (ohne Restore-Schleife) hier anlegen.
     #     Bei aktiver Restore-Schleife wird der Snapshot erst NACH der
@@ -431,7 +449,9 @@ def orchestrate(
         if not record(runner(tar_argv(project_root))):
             return OrchestrationResult(backend.name, steps, results_dir, ok=False)
         tarball = TARBALL
-    record(ssh.run_in_guest(guest, runner, f"mkdir -p {shlex.quote(pipeline.remote_dir)}"))
+    mkdir = (winprov.mkdir_cmd(pipeline.remote_dir) if is_win
+             else f"mkdir -p {shlex.quote(pipeline.remote_dir)}")
+    record(ssh.run_in_guest(guest, runner, mkdir))
     record(ssh.copy_in(guest, runner, tarball, f"{pipeline.remote_dir}/{TARBALL}"))
 
     # 3b) Persistenten Korpus-Store (laufuebergreifend) in den Gast einspielen:
@@ -745,9 +765,13 @@ def main(argv: list[str] | None = None) -> int:
         image=args.image, name=args.name, cpus=args.cpus, memory_mb=args.memory,
         ssh_port=args.ssh_port, ssh_user=args.ssh_user, ssh_key=ssh_key,
     )
+    # Windows-Gast: Linux-Standardpfad /home/kvr/kvr passt nicht -> Windows-Home.
+    remote_dir = args.remote_dir
+    if args.os_name == "windows" and remote_dir == "/home/kvr/kvr":
+        remote_dir = winprov.DEFAULT_REMOTE_DIR
     pipeline = ToolPipeline(
         os_name=args.os_name, iterations=args.iterations,
-        coverage=not args.no_coverage, remote_dir=args.remote_dir,
+        coverage=not args.no_coverage, remote_dir=remote_dir,
     )
 
     results = orchestrate_parallel(

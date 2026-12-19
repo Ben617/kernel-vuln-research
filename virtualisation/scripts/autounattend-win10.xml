@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Unbeaufsichtigte Windows-10-22H2-Installation (x64) fuer das kvr-Fuzzing-Labor.
+
+  NUR fuers isolierte Testlabor. Legt ein Admin-Konto 'kvr' mit Auto-Login an und
+  ruft beim Erststart win-provision.ps1 auf (OpenSSH, Test-Signing, Python,
+  Bugcheck-Dumps).
+
+  Benutzung (einmaliger Golden-Image-Bau):
+    1. win-provision.ps1 anpassen: $PubKey-Default = Inhalt von ~/.ssh/kvr_vm.pub.
+    2. autounattend.xml (diese Datei, umbenannt) + win-provision.ps1 auf ein
+       kleines ISO/Floppy legen und zusammen mit der Win10-ISO booten. Windows
+       Setup findet 'autounattend.xml' automatisch im Wurzelverzeichnis eines
+       Wechselmediums.
+    3. Nach der Installation die VM als iso/windows10.vmdk sichern (Basis-Image).
+
+  Annahme: VirtualBox-BIOS/MBR (kein EFI). Loescht Datentraeger 0 vollstaendig.
+  Generischer Win10-Pro-KMS-Client-Key (oeffentlich, nur fuer die Installation).
+-->
+<unattend xmlns="urn:schemas-microsoft-com:unattend">
+
+  <settings pass="windowsPE">
+    <component name="Microsoft-Windows-International-Core-WinPE"
+               processorArchitecture="amd64"
+               publicKeyToken="31bf3856ad364e35" language="neutral"
+               versionScope="nonSxS">
+      <SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage>
+      <InputLocale>en-US</InputLocale>
+      <SystemLocale>en-US</SystemLocale>
+      <UILanguage>en-US</UILanguage>
+      <UserLocale>en-US</UserLocale>
+    </component>
+
+    <component name="Microsoft-Windows-Setup"
+               processorArchitecture="amd64"
+               publicKeyToken="31bf3856ad364e35" language="neutral"
+               versionScope="nonSxS">
+      <DiskConfiguration>
+        <Disk wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+          <DiskID>0</DiskID>
+          <WillWipeDisk>true</WillWipeDisk>
+          <CreatePartitions>
+            <CreatePartition wcm:action="add">
+              <Order>1</Order><Type>Primary</Type><Extend>true</Extend>
+            </CreatePartition>
+          </CreatePartitions>
+          <ModifyPartitions>
+            <ModifyPartition wcm:action="add">
+              <Order>1</Order><PartitionID>1</PartitionID>
+              <Active>true</Active><Format>NTFS</Format><Label>Windows</Label>
+            </ModifyPartition>
+          </ModifyPartitions>
+        </Disk>
+      </DiskConfiguration>
+      <ImageInstall>
+        <OSImage>
+          <InstallTo><DiskID>0</DiskID><PartitionID>1</PartitionID></InstallTo>
+        </OSImage>
+      </ImageInstall>
+      <UserData>
+        <ProductKey>
+          <Key>VK7JG-NPHTM-C97JM-9MPGT-3V66T</Key>
+          <WillShowUI>OnError</WillShowUI>
+        </ProductKey>
+        <AcceptEula>true</AcceptEula>
+      </UserData>
+    </component>
+  </settings>
+
+  <settings pass="oobeSystem">
+    <component name="Microsoft-Windows-Shell-Setup"
+               processorArchitecture="amd64"
+               publicKeyToken="31bf3856ad364e35" language="neutral"
+               versionScope="nonSxS">
+      <OOBE>
+        <HideEULAPage>true</HideEULAPage>
+        <HideLocalAccountScreen>true</HideLocalAccountScreen>
+        <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
+        <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
+        <ProtectYourPC>3</ProtectYourPC>
+      </OOBE>
+      <UserAccounts>
+        <LocalAccounts>
+          <LocalAccount wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+            <Name>kvr</Name>
+            <Group>Administrators</Group>
+            <DisplayName>kvr</DisplayName>
+            <Password><Value>kvrfuzz!1</Value><PlainText>true</PlainText></Password>
+          </LocalAccount>
+        </LocalAccounts>
+      </UserAccounts>
+      <AutoLogon>
+        <Enabled>true</Enabled>
+        <Username>kvr</Username>
+        <LogonCount>5</LogonCount>
+        <Password><Value>kvrfuzz!1</Value><PlainText>true</PlainText></Password>
+      </AutoLogon>
+      <FirstLogonCommands>
+        <!-- win-provision.ps1 auf einem beliebigen Laufwerk finden und ausfuehren
+             (es liegt auf demselben Wechselmedium wie diese autounattend.xml). -->
+        <SynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+          <Order>1</Order>
+          <Description>kvr provisioning</Description>
+          <CommandLine>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$f = Get-PSDrive -PSProvider FileSystem | ForEach-Object { Join-Path $_.Root 'win-provision.ps1' } | Where-Object { Test-Path $_ } | Select-Object -First 1; if ($f) { &amp; $f }"</CommandLine>
+        </SynchronousCommand>
+      </FirstLogonCommands>
+    </component>
+  </settings>
+</unattend>
