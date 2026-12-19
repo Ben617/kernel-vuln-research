@@ -67,7 +67,39 @@
     </component>
   </settings>
 
+  <!-- specialize: Systemlocale fruehzeitig auf en-US. Setzt die Standardlocale
+       des Images (Hygiene); die OOBE-Region/Tastatur-Seiten werden dadurch auf
+       diesem 22H2-Image NICHT uebersprungen (siehe Hinweis im oobeSystem-Block
+       und den Audit-Modus im Runbook). -->
+  <settings pass="specialize">
+    <component name="Microsoft-Windows-International-Core"
+               processorArchitecture="amd64"
+               publicKeyToken="31bf3856ad364e35" language="neutral"
+               versionScope="nonSxS">
+      <InputLocale>en-US</InputLocale>
+      <SystemLocale>en-US</SystemLocale>
+      <UILanguage>en-US</UILanguage>
+      <UserLocale>en-US</UserLocale>
+    </component>
+  </settings>
+
   <settings pass="oobeSystem">
+    <!-- Locale fuer die oobeSystem-Phase (Standard-Hygiene). ACHTUNG: Dieses
+         Win10-22H2-Image ueberspringt die OOBE-Seiten "Let's start with region"
+         und die Tastaturauswahl TROTZDEM nicht (CloudExperienceHost ignoriert
+         International-Core, SkipMachineOOBE und die Hide*-Flags hier). Fuer den
+         Image-Bau daher Audit-Modus nutzen -> docs/windows-image-runbook.md. Die
+         UserAccounts/AutoLogon unten werden hingegen angewandt (kvr wird
+         angelegt). -->
+    <component name="Microsoft-Windows-International-Core"
+               processorArchitecture="amd64"
+               publicKeyToken="31bf3856ad364e35" language="neutral"
+               versionScope="nonSxS">
+      <InputLocale>en-US</InputLocale>
+      <SystemLocale>en-US</SystemLocale>
+      <UILanguage>en-US</UILanguage>
+      <UserLocale>en-US</UserLocale>
+    </component>
     <component name="Microsoft-Windows-Shell-Setup"
                processorArchitecture="amd64"
                publicKeyToken="31bf3856ad364e35" language="neutral"
@@ -78,6 +110,7 @@
         <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
         <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
         <ProtectYourPC>3</ProtectYourPC>
+        <NetworkLocation>Work</NetworkLocation>
       </OOBE>
       <UserAccounts>
         <LocalAccounts>
