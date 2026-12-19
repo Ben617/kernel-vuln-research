@@ -13,7 +13,12 @@ from pathlib import Path
 
 from kvr.recon.cstruct import descriptor_struct, parse_struct, struct_sizes, to_field_specs
 from kvr.recon.heuristics import Finding, scan_heuristics
-from kvr.recon.ioctl import IoctlSpec, parse_ioctl_macros
+from kvr.recon.ioctl import (
+    CtlCodeSpec,
+    IoctlSpec,
+    parse_ctl_code_macros,
+    parse_ioctl_macros,
+)
 
 _SOURCE_SUFFIXES = {".h", ".c", ".hpp", ".cc", ".cpp"}
 
@@ -33,8 +38,11 @@ _DEV_PATTERNS = (
 class ReconResult:
     """Aus den Quellen abgeleitete Angriffsflaeche eines Ziels."""
 
+    os: str = "linux"  # linux | windows (steuert das Config-Fragment)
     device: str | None = None
     ioctls: list[IoctlSpec] = field(default_factory=list)
+    win_ioctls: list[CtlCodeSpec] = field(default_factory=list)  # Windows-CTL_CODEs
+    driver_symlink: str | None = None  # Windows-Geraete-Symlink (\\.\Name)
     descriptor: list[str] = field(default_factory=list)  # ioctl_struct-Vokabel
     field_specs: list[dict[str, object]] = field(default_factory=list)  # Mutator-Layout
     defines: dict[str, str] = field(default_factory=dict)
@@ -43,6 +51,8 @@ class ReconResult:
 
     @property
     def codes(self) -> list[int]:
+        if self.os == "windows":
+            return [i.code for i in self.win_ioctls]
         return [i.code for i in self.ioctls]
 
 
@@ -70,9 +80,55 @@ def _detect_device(text: str) -> str | None:
     return None
 
 
+# Windows-Geraete-Symlink: der Treiber legt ein Device + Symbolic Link an
+# (``\Device\Name`` / ``\DosDevices\Name`` / ``\??\Name``), den der Userspace als
+# ``\\.\Name`` oeffnet. In C-Quellen sind die Backslashes verdoppelt; wir
+# tolerieren eine oder mehrere, und erkennen auch die direkte ``\\.\Name``-Form.
+_WIN_SYMLINK_PATTERNS = (
+    re.compile(r"\\+\s*(?:DosDevices|\?\?|Device)\s*\\+(\w+)"),
+    re.compile(r"\\+\.\\+(\w+)"),
+)
+
+
+def _detect_win_symlink(text: str) -> str | None:
+    for pat in _WIN_SYMLINK_PATTERNS:
+        m = pat.search(text)
+        if m:
+            return rf"\\.\{m.group(1)}"
+    return None
+
+
+def _recon_windows(text: str, defines: dict[str, str],
+                   win_ioctls: list[CtlCodeSpec]) -> ReconResult:
+    """Windows-Zweig: CTL_CODEs + Geraete-Symlink -> ``target.windows``."""
+    result = ReconResult(
+        os="windows", win_ioctls=win_ioctls, defines=defines,
+        driver_symlink=_detect_win_symlink(text),
+        findings=scan_heuristics(text),
+    )
+    if not result.driver_symlink:
+        result.notes.append(
+            "Kein Geraete-Symlink (\\\\.\\Name) erkannt -> driver_symlink von Hand "
+            "setzen."
+        )
+    methods = {s.method_name for s in win_ioctls}
+    result.notes.append(
+        f"{len(win_ioctls)} CTL_CODE(s) aufgeloest (Methoden: "
+        f"{', '.join(sorted(methods))})."
+    )
+    return result
+
+
 def recon_text(text: str) -> ReconResult:
-    """Angriffsflaeche aus bereits zusammengefuegtem Quelltext ableiten."""
+    """Angriffsflaeche aus bereits zusammengefuegtem Quelltext ableiten.
+
+    Das Ziel-OS wird am Makro-Dialekt erkannt: ``CTL_CODE(...)`` -> Windows,
+    sonst der Linux-``_IO*``-Pfad.
+    """
     defines = _collect_defines(text)
+    win_ioctls = parse_ctl_code_macros(text, defines=defines)
+    if win_ioctls:
+        return _recon_windows(text, defines, win_ioctls)
     sizes = struct_sizes(text)
     ioctls = parse_ioctl_macros(text, defines=defines, sizes=sizes)
     result = ReconResult(

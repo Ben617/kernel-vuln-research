@@ -158,18 +158,19 @@ def _strip_comments(text: str) -> str:
     return re.sub(r"//[^\n]*", "", text)
 
 
-def _expand_wrapper_macros(text: str) -> list[str]:
-    """``#define NAME IOCTL(2)`` ueber ein Wrapper-Makro zu ``_IO*``-Zeilen aufloesen.
+def _expand_wrapper_macros(text: str, def_re: re.Pattern[str] = _WRAPPER_DEF_RE) -> list[str]:
+    """``#define NAME IOCTL(2)`` ueber ein Wrapper-Makro zu Makro-Zeilen aufloesen.
 
-    Erkennt ein funktionsartiges Makro, dessen Rumpf ein ``_IO*`` ist
+    Erkennt ein funktionsartiges Makro, dessen Rumpf ein ``_IO*`` (bzw. mit
+    ``def_re=_WIN_WRAPPER_DEF_RE`` ein ``CTL_CODE``) ist
     (``#define IOCTL(NUM) _IOWR('h', NUM, struct hevd_io)``), und ersetzt in jeder
     Verwendung (``#define HEVD_X IOCTL(2)``) die Parameter durch die Argumente.
-    Liefert synthetische ``#define``-Zeilen, die :data:`_MACRO_RE` dann aufloest.
-    Auskommentierte Zeilen werden ignoriert.
+    Liefert synthetische ``#define``-Zeilen, die der passende Makro-Parser dann
+    aufloest. Auskommentierte Zeilen werden ignoriert.
     """
     clean = _strip_comments(text)
     extra: list[str] = []
-    for wm in _WRAPPER_DEF_RE.finditer(clean):
+    for wm in def_re.finditer(clean):
         wname = wm.group("wname")
         params = [p.strip() for p in wm.group("params").split(",") if p.strip()]
         body = wm.group("body")
@@ -225,5 +226,121 @@ def parse_ioctl_macros(text: str, *, defines: dict[str, str] | None = None,
             name=name, type_magic=type_magic, nr=nr, size=size,
             direction=_DIR_NAME[direction],
             code=_ioc(direction, type_magic, nr, size), arg_type=arg_type,
+        ))
+    return specs
+
+
+# -- Windows CTL_CODE -------------------------------------------------------
+#
+# Windows-ioctl-Kodierung (winioctl.h)::
+#
+#     code = (DeviceType << 16) | (Access << 14) | (Function << 2) | Method
+#
+# ``CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_NEITHER, FILE_ANY_ACCESS)``
+# (das HEVD-Windows-Idiom) -> ``0x222003``; die Funktion in Schritten von 1
+# entspricht Code-Schritten von 4 (``Function << 2``).
+
+# Gaengige DDK-Konstanten, damit CTL_CODE-Makros ohne winioctl.h aufloesbar sind.
+# Werte als Strings (wie gesammelte #defines), damit parse_int sie aufloest;
+# Nutzer-``#define``s (z.B. ein eigener FILE_DEVICE-Wert) ueberschreiben diese.
+_WIN_IOCTL_CONSTS = {
+    "FILE_DEVICE_UNKNOWN": "0x22",
+    "FILE_DEVICE_BEEP": "0x01",
+    "METHOD_BUFFERED": "0",
+    "METHOD_IN_DIRECT": "1",
+    "METHOD_OUT_DIRECT": "2",
+    "METHOD_NEITHER": "3",
+    "FILE_ANY_ACCESS": "0",
+    "FILE_READ_ACCESS": "1",
+    "FILE_WRITE_ACCESS": "2",
+}
+_METHOD_NAME = {0: "buffered", 1: "in_direct", 2: "out_direct", 3: "neither"}
+
+# Ein #define, das einen Namen einem CTL_CODE(...) zuordnet. Die vier Argumente
+# koennen Literale, benannte Konstanten oder einfache A+B/A|B-Ausdruecke sein.
+_CTL_CODE_RE = re.compile(
+    r"#\s*define\s+(?P<name>\w+)\s+"
+    r"CTL_CODE\s*\(\s*"
+    r"(?P<dt>[^,]+?)\s*,\s*"
+    r"(?P<fn>[^,]+?)\s*,\s*"
+    r"(?P<method>[^,]+?)\s*,\s*"
+    r"(?P<access>[^,)]+?)\s*\)"
+)
+
+# Funktionsartiges Wrapper-Makro um ein CTL_CODE, z.B.
+#   #define HEVD_IOCTL(nr) CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800 + nr, \
+#                                   METHOD_NEITHER, FILE_ANY_ACCESS)
+_WIN_WRAPPER_DEF_RE = re.compile(
+    r"#\s*define\s+(?P<wname>\w+)\s*\(\s*(?P<params>[\w\s,]*?)\s*\)\s+"
+    r"(?P<body>CTL_CODE\s*\([^\n]*\))"
+)
+
+
+@dataclass
+class CtlCodeSpec:
+    """Ein aufgeloester Windows-CTL_CODE (ioctl-Request)."""
+
+    name: str
+    device_type: int
+    function: int
+    method: int  # 0..3 (BUFFERED/IN_DIRECT/OUT_DIRECT/NEITHER)
+    access: int  # 0..3 (ANY/READ/WRITE)
+    code: int
+
+    @property
+    def method_name(self) -> str:
+        return _METHOD_NAME.get(self.method, str(self.method))
+
+
+def ctl_code(device_type: int, function: int, method: int, access: int) -> int:
+    """Windows-CTL_CODE kodieren (vgl. ``CTL_CODE`` in winioctl.h)."""
+    return (((device_type & 0xFFFF) << 16) | ((access & 0x3) << 14)
+            | ((function & 0xFFF) << 2) | (method & 0x3))
+
+
+def decode_ctl_code(code: int, name: str | None = None) -> CtlCodeSpec:
+    """Einen rohen 32-bit-CTL_CODE in seine Bestandteile zerlegen (Rueckweg)."""
+    code &= 0xFFFFFFFF
+    return CtlCodeSpec(
+        name=name or f"ioctl_0x{code:08X}",
+        device_type=(code >> 16) & 0xFFFF,
+        access=(code >> 14) & 0x3,
+        function=(code >> 2) & 0xFFF,
+        method=code & 0x3,
+        code=code,
+    )
+
+
+def parse_ctl_code_macros(text: str, *,
+                          defines: dict[str, str] | None = None) -> list[CtlCodeSpec]:
+    """Alle aufloesbaren ``#define NAME CTL_CODE(...)`` als :class:`CtlCodeSpec`.
+
+    DDK-Standardkonstanten (``FILE_DEVICE_UNKNOWN``, ``METHOD_*``,
+    ``FILE_*_ACCESS``) sind vorbelegt; ``defines`` (aus den Quellen gesammelt)
+    ueberschreibt/ergaenzt sie. Funktionsartige Wrapper-Makros (das HEVD-Idiom
+    ``HEVD_IOCTL(nr)``) werden zuvor expandiert. Nicht aufloesbare Makros
+    (unbekannte Konstante) werden ausgelassen.
+    """
+    merged = dict(_WIN_IOCTL_CONSTS)
+    if defines:
+        merged.update(defines)
+    specs: list[CtlCodeSpec] = []
+    seen: set[str] = set()
+    extra = _expand_wrapper_macros(text, _WIN_WRAPPER_DEF_RE)
+    scan_text = text + "\n" + "\n".join(extra) if extra else text
+    for m in _CTL_CODE_RE.finditer(_strip_comments(scan_text)):
+        name = m.group("name")
+        if name in seen:
+            continue
+        dt = parse_int(m.group("dt"), merged)
+        fn = parse_int(m.group("fn"), merged)
+        method = parse_int(m.group("method"), merged)
+        access = parse_int(m.group("access"), merged)
+        if dt is None or fn is None or method is None or access is None:
+            continue
+        seen.add(name)
+        specs.append(CtlCodeSpec(
+            name=name, device_type=dt, function=fn, method=method, access=access,
+            code=ctl_code(dt, fn, method, access),
         ))
     return specs

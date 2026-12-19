@@ -273,11 +273,18 @@ def recon(
         console.print(f"[green]Dictionary geschrieben:[/] {dict_out}")
     if result.findings:
         console.print(emit_findings(result), markup=False, highlight=False)
-    console.print(
-        f"[bold]{len(result.ioctls)} ioctl-Code(s)[/], "
-        f"device={result.device or '?'}, descriptor={result.descriptor or '-'}, "
-        f"{len(result.findings)} Heuristik-Zeiger"
-    )
+    if result.os == "windows":
+        console.print(
+            f"[bold]{len(result.win_ioctls)} CTL_CODE(s)[/] (windows), "
+            f"driver_symlink={result.driver_symlink or '?'}, "
+            f"{len(result.findings)} Heuristik-Zeiger"
+        )
+    else:
+        console.print(
+            f"[bold]{len(result.ioctls)} ioctl-Code(s)[/], "
+            f"device={result.device or '?'}, descriptor={result.descriptor or '-'}, "
+            f"{len(result.findings)} Heuristik-Zeiger"
+        )
     for note in result.notes:
         console.print(f"[yellow]Hinweis:[/] {note}")
 

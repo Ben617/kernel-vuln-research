@@ -20,7 +20,13 @@ from kvr.recon.cstruct import (
     to_field_specs,
 )
 from kvr.recon.emit import emit_config_fragment, emit_dict
-from kvr.recon.ioctl import parse_int, parse_ioctl_macros
+from kvr.recon.ioctl import (
+    ctl_code,
+    decode_ctl_code,
+    parse_ctl_code_macros,
+    parse_int,
+    parse_ioctl_macros,
+)
 from kvr.recon.source import recon_sources, recon_text
 
 # Repraesentativer HEVD-Linux-Ausschnitt (ioctl-Makros + Deskriptor-Struct).
@@ -180,3 +186,71 @@ def test_wrapper_macro_arg_type_descriptor():
         sizes={"hevd_io": 32},
     )
     assert specs[0].arg_type == "hevd_io" and specs[0].size == 32
+
+
+# -- Windows CTL_CODE (W3) --------------------------------------------------
+
+# Repraesentativer HEVD-Windows-Ausschnitt: direkte CTL_CODE-#defines, das
+# funktionsartige Wrapper-Idiom und der Geraete-Symlink.
+HEVD_WIN = r"""
+#define FILE_DEVICE_UNKNOWN 0x00000022
+#define METHOD_NEITHER 3
+#define FILE_ANY_ACCESS 0
+
+#define HEVD_IOCTL_BUFFER_OVERFLOW_STACK  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_NEITHER, FILE_ANY_ACCESS)
+#define HEVD_IOCTL(nr)                    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800 + nr, METHOD_NEITHER, FILE_ANY_ACCESS)
+#define HEVD_IOCTL_ARBITRARY_WRITE        HEVD_IOCTL(2)
+
+NTSTATUS DriverEntry() {
+    RtlInitUnicodeString(&DosDeviceName, L"\\DosDevices\\HackSysExtremeVulnerableDriver");
+}
+"""
+
+
+def test_ctl_code_encoding_and_decode_roundtrip():
+    # CTL_CODE(0x22, 0x800, METHOD_NEITHER=3, FILE_ANY_ACCESS=0) -> 0x222003
+    assert ctl_code(0x22, 0x800, 3, 0) == 0x222003
+    assert ctl_code(0x22, 0x801, 3, 0) == 0x222007  # Function +1 -> Code +4
+    spec = decode_ctl_code(0x222003)
+    assert (spec.device_type, spec.function, spec.method, spec.access) == (0x22, 0x800, 3, 0)
+    assert spec.method_name == "neither"
+
+
+def test_parse_ctl_code_direct_and_wrapper():
+    by = {s.name: s for s in parse_ctl_code_macros(HEVD_WIN)}
+    assert by["HEVD_IOCTL_BUFFER_OVERFLOW_STACK"].code == 0x222003
+    # Wrapper HEVD_IOCTL(2) -> Function 0x802 -> 0x22200B.
+    assert by["HEVD_IOCTL_ARBITRARY_WRITE"].code == 0x22200B
+    # Das Wrapper-Makro selbst ist kein Request-Code.
+    assert "HEVD_IOCTL" not in by
+
+
+def test_parse_ctl_code_uses_builtin_ddk_constants():
+    # Ohne eigene #defines: die DDK-Standardkonstanten sind vorbelegt.
+    specs = parse_ctl_code_macros(
+        "#define IOCTL_X CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)"
+    )
+    assert specs[0].code == ctl_code(0x22, 0x900, 0, 0)
+    assert specs[0].method_name == "buffered"
+
+
+def test_recon_text_detects_windows_and_symlink():
+    r = recon_text(HEVD_WIN)
+    assert r.os == "windows"
+    assert r.driver_symlink == r"\\.\HackSysExtremeVulnerableDriver"
+    assert r.codes == [0x222003, 0x22200B]
+
+
+def test_emit_windows_fragment_matches_config_shape():
+    frag = emit_config_fragment(recon_text(HEVD_WIN))
+    assert "os: windows" in frag
+    assert r'driver_symlink: "\\\\.\\HackSysExtremeVulnerableDriver"' in frag
+    assert "ioctl_codes:" in frag
+    assert "0x222003" in frag and "0x22200B" in frag
+
+
+def test_linux_recon_still_linux():
+    # Regression: der Linux-Pfad bleibt unberuehrt (kein CTL_CODE -> os=linux).
+    r = recon_text(HEVD)
+    assert r.os == "linux"
+    assert "os: linux" in emit_config_fragment(r)

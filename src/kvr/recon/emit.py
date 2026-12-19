@@ -20,8 +20,38 @@ def _fieldspec_inline(fs: dict[str, object]) -> str:
     return "{" + ", ".join(parts) + "}"
 
 
+def _yaml_dq(value: str) -> str:
+    """Wert als doppelt-gequotetes YAML-Skalar (Backslashes verdoppelt)."""
+    return '"' + value.replace("\\", "\\\\") + '"'
+
+
+def _emit_windows_fragment(result: ReconResult) -> str:
+    """``target.windows``-YAML-Fragment (driver_symlink + ioctl_codes)."""
+    lines = [
+        "# --- Recon-Ausgabe: nach config/config.yaml uebernehmen ---",
+        "target:",
+        "  os: windows",
+        "  windows:",
+        "    interface: ioctl",
+    ]
+    if result.driver_symlink:
+        lines.append(f"    driver_symlink: {_yaml_dq(result.driver_symlink)}")
+    if result.win_ioctls:
+        lines.append("    ioctl_codes:")
+        for spec in result.win_ioctls:
+            lines.append(
+                f"      - 0x{spec.code:06X}   # {spec.name} "
+                f"(method={spec.method_name})"
+            )
+    for note in result.notes:
+        lines.append(f"# Hinweis: {note}")
+    return "\n".join(lines) + "\n"
+
+
 def emit_config_fragment(result: ReconResult) -> str:
-    """``target.linux``(+``fuzzing.structure``)-YAML-Fragment fuer die Config."""
+    """OS-abhaengiges ``target``-YAML-Fragment fuer die Config."""
+    if result.os == "windows":
+        return _emit_windows_fragment(result)
     lines = [
         "# --- Recon-Ausgabe: nach config/config.yaml uebernehmen ---",
         "target:",
@@ -63,7 +93,11 @@ def emit_dict(result: ReconResult) -> str:
             seen.add(token)
             lines.append(token)
 
-    if result.ioctls:
+    if result.os == "windows" and result.win_ioctls:
+        lines += ["", "# CTL_CODEs (ioctl-Request-Codes)"]
+        for wspec in result.win_ioctls:
+            add(f"0x{wspec.code:08X}")
+    elif result.ioctls:
         lines += ["", "# ioctl-Request-Codes"]
         for spec in result.ioctls:
             add(f"0x{spec.code:08X}")

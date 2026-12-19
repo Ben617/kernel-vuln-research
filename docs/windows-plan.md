@@ -105,6 +105,15 @@ liegen in `main.py`, nicht in `ssh.py`.
 - **Lauf**: echter HEVD-Windows-Bug (z.B. Stack-Overflow).
 
 ### W3 — Recon fuer Windows (CTL_CODE)
+
+> Gebaut: `recon/ioctl.py` (`parse_ctl_code_macros`, `ctl_code`,
+> `decode_ctl_code`, `CtlCodeSpec`; DDK-Standardkonstanten vorbelegt, HEVD-
+> Wrapper-Idiom expandiert), OS-Erkennung + Geraete-Symlink-Erkennung in
+> `recon/source.py` (`recon_text` schaltet bei `CTL_CODE(...)` auf Windows),
+> OS-abhaengiges `target.windows`-Fragment in `recon/emit.py`, CLI-Zusammenfassung
+> OS-bewusst. `kvr recon <win-quellen>` liefert dasselbe direkt uebernehmbare
+> Fragment wie `config/config.hevd-windows.example.yaml` (0x222003 ff.).
+
 - `src/kvr/recon/ioctl.py`: `CTL_CODE(DeviceType, Function, Method, Access)`
   parsen -> Code `(DeviceType<<16)|(Access<<14)|(Function<<2)|Method`. Das
   HEVD-Windows-Wrapper-Idiom (`#define HEVD_IOCTL_X CTL_CODE(...)`) analog zur
