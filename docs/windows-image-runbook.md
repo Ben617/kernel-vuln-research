@@ -5,7 +5,7 @@
 > einem produktiven Rechner.
 
 Was der Code schon kann (W1/W2 gemergt): den Windows-Gast ansteuern, HEVD mit dem
-WDK bauen/laden, Bugchecks per Minidump + serieller Konsole bergen. Dieses
+WDK bauen/laden, Bugchecks per Minidump bergen. Dieses
 Runbook ist der **manuelle, hardware-gebundene** Teil: das Basis-Image einmal
 herstellen und die Kette real durchspielen.
 
@@ -101,14 +101,21 @@ ssh -p 2222 -i ~/.ssh/kvr_vm kvr@127.0.0.1 "python --version; bcdedit | findstr 
 Erwartung: Python-Version + `testsigning Yes`.
 
 ### Bekannte Stolpersteine (alle geloest)
-- **Boot haengt nach der Provisionierung am Windows-Logo** (kein SSH): Die
-  Provisionierung setzt `bcdedit /set debug on` + seriellen Kernel-Debug-Port
-  (COM1). Bootet die VM mit **unverbundenem** COM1, haengt die
-  Debugger-Initialisierung frueh. Deshalb setzt `build-win-image.sh` COM1 auf
-  `--uartmode1 file` (`iso/kvr-win-com1.log`). Der Orchestrator-Lauf (Schritt 3)
-  verdrahtet COM1 automatisch auf `guest.serial_log` (Backend `serial_argv`);
-  nur von Hand gestartete VMs muss man selbst so verdrahten, sonst booten sie
-  nicht.
+- **Kein SSH nach dem Klonen / langsamer Klon-Erstboot**: Ein Orchestrator-Klon
+  ist fuer Windows "neue Hardware" (neue VM-UUID) und braucht beim ersten Boot
+  laenger (Plug-and-Play). Darum wartet `wait_for_ssh` fuer Windows-Gaeste
+  grosszuegiger (150 statt 48 Versuche). Fruehere Images setzten zusaetzlich
+  `bcdedit /set debug on` + seriellen Kernel-Debug-Port; ohne echten Debugger am
+  COM1-Ende machte das den Klon-Boot unzuverlaessig und verhinderte sogar das
+  Schreiben des Minidumps (der Kernel bricht in den Debugger, statt den Bugcheck
+  abzuschliessen). Darum ist Kernel-Debugging jetzt **aus** (`win-provision.ps1`),
+  die Crash-Erfassung laeuft ueber die Minidumps. COM1 wird weiterhin auf eine
+  Datei verdrahtet (`build-win-image.sh` bzw. Backend `serial_argv`), schadet
+  also nicht.
+- **`wait_for_ssh` meldet "nicht erreichbar", obwohl SSH verbindet**: Die
+  OpenSSH-Default-Shell im Gast ist PowerShell, in der `true` kein Befehl ist
+  (Exit 1). Die Bereitschafts-Probe nutzt fuer Windows daher `exit 0` (gueltig in
+  bash wie PowerShell).
 - **Setup bleibt bei Sprach-/Regionsauswahl stehen** (ganz am Anfang, nicht die
   OOBE-Region): Antwortdatei nicht in der ISO-Wurzel -> ISO wie in Schritt 0 neu
   bauen (eingebettete `/Autounattend.xml`).
@@ -157,10 +164,12 @@ cp config/config.hevd-windows.example.yaml config/config.yaml
 
 Der Orchestrator klont das Basis-Image, laedt HEVD (`setup-hevd-win.ps1`:
 WDK-Build + Test-Signatur + `sc start`), fuzzt mit `kvr fuzz --os windows` und
-holt Crashes. Ein echter HEVD-Bug loest einen **Bugcheck** aus: die geborgenen
-Minidumps landen unter `vm-results/minidumps/`, der BSOD-Text (COM1) unter
-`vm-results/serial.log`; beide werden zu Crash-Datensaetzen (`kvr triage` /
-`kvr report`).
+holt Crashes. Ein echter HEVD-Bug loest einen **Bugcheck** aus: Windows schreibt
+ein kleines Memory-Dump nach `C:\Windows\Minidump` und startet automatisch neu
+(CrashControl). Der Orchestrator holt die Minidumps nach `vm-results/minidumps/`,
+der `WindowsTarget` erkennt den Crash daran (`MinidumpWatcher`) und `kvr triage` /
+`kvr report` machen daraus Crash-Datensaetze. `vm-results/serial.log` bleibt bei
+abgeschaltetem Kernel-Debugging leer (s. Stolpersteine).
 
 **Wichtig:** Waehrend eines Orchestrator-Laufs die Build-VM `kvr-win-build`
 ausgeschaltet lassen — der Lauf klont dieselbe `iso/windows10.vmdk`, und ein

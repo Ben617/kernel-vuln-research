@@ -42,12 +42,17 @@ wmic recoveros set DebugInfoType = 3 | Out-Null          # 3 = Small memory dump
 wmic recoveros set AutoReboot = True | Out-Null
 New-Item -ItemType Directory -Force -Path "C:\Windows\Minidump" | Out-Null
 
-# 5b) Kernel-Debug-Ausgabe auf COM1, damit der Bugcheck-Text zusaetzlich auf der
-#     seriellen Konsole landet (Orchestrator liest sie per _harvest_serial_crashes
-#     -> extract_bugchecks). Der Minidump bleibt der verlaessliche Primaer-Pfad;
-#     sollte der Boot mit aktivem Debug haengen, diese zwei Zeilen entfernen.
-bcdedit /dbgsettings serial debugport:1 baudrate:115200 | Out-Null
-bcdedit /set debug on | Out-Null
+# 5b) Kernel-Debugging bewusst AUS. Zwei Gruende, beide in der Praxis bestaetigt:
+#     1. Ein Klon ist fuer Windows "neue Hardware" (neue VM-UUID) und bootet beim
+#        ersten Mal laenger; mit aktivem Kernel-Debugger auf COM1 (ohne echten
+#        Debugger am anderen Ende) haengt bzw. flackert dieser Erstboot -> SSH
+#        kommt mal spaet, mal gar nicht hoch.
+#     2. Mit aktivem Debugger *bricht* der Kernel bei einem Bug in den Debugger,
+#        statt den Bugcheck abzuschliessen -> es wird gar kein Minidump
+#        geschrieben.
+#     Die Crash-Erfassung laeuft ohnehin ueber die Minidumps (Schritt 5, vom
+#     WindowsTarget via MinidumpWatcher ausgewertet), nicht ueber die serielle
+#     Konsole. Darum hier kein "bcdedit /set debug on".
 
 # 6) Python 3 (fuer das kvr-venv im Gast) still installieren.
 $py = "python-3.12.7-amd64.exe"

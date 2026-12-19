@@ -151,6 +151,24 @@ def test_wait_for_ssh_gives_up_after_attempts():
     assert n["c"] == 4
 
 
+def test_wait_for_ssh_probe_is_powershell_safe_on_windows():
+    # Windows-OpenSSH-Default-Shell ist PowerShell; dort ist "true" KEIN Befehl
+    # (Exit 1) -> die Probe muss "exit 0" sein, sonst gilt der Gast nie als bereit.
+    from virtualisation.base import CmdResult
+    seen = {}
+
+    def runner(argv):
+        seen["probe"] = argv[-1]
+        return CmdResult(argv, 0, "", "")
+
+    ssh.wait_for_ssh(GuestConfig(image="x", os_name="windows"), runner,
+                     attempts=1, sleep=lambda _: None)
+    assert seen["probe"] == "exit 0"
+    ssh.wait_for_ssh(GuestConfig(image="x", os_name="linux"), runner,
+                     attempts=1, sleep=lambda _: None)
+    assert seen["probe"] == "true"
+
+
 # -- Remote-Skript ---------------------------------------------------------
 def test_remote_setup_script_demo_with_coverage():
     s = remote_setup_script(ToolPipeline(os_name="demo", iterations=5000, coverage=True))

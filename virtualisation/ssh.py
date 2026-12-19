@@ -57,7 +57,7 @@ def wait_for_ssh(
     guest: GuestConfig,
     runner: Runner,
     attempts: int | None = None,
-    probe: str = "true",
+    probe: str | None = None,
     delay: float = 5.0,
     sleep: Callable[[float], None] = time.sleep,
 ) -> bool:
@@ -73,11 +73,17 @@ def wait_for_ssh(
 
     ``attempts=None`` waehlt das Budget nach Gast-OS: Windows-Klone brauchen beim
     ersten Boot spuerbar laenger (Plug-and-Play fuer die frischen virtuellen
-    Geraete, aktiver Kernel-Debugger) als ein Linux-cloud-init-Boot, daher ein
-    deutlich groesseres Budget.
+    Geraete) als ein Linux-cloud-init-Boot, daher ein deutlich groesseres Budget.
+
+    ``probe=None`` waehlt das Test-Kommando nach Gast-OS. Unter Windows ist die
+    OpenSSH-Default-Shell PowerShell, in der ``true`` KEIN Befehl ist (Exit 1) –
+    die Probe wuerde dann dauerhaft scheitern, obwohl SSH laengst verbindet.
+    ``exit 0`` liefert in bash wie in PowerShell Exit 0.
     """
     if attempts is None:
         attempts = 150 if guest.os_name == "windows" else 48
+    if probe is None:
+        probe = "exit 0" if guest.os_name == "windows" else "true"
     for i in range(max(1, attempts)):
         if runner(ssh_argv(guest, probe)).ok:
             return True
