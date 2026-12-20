@@ -131,6 +131,12 @@ liegen in `main.py`, nicht in `ssh.py`.
 > Dry-Run-Pfad, unter `_WIN32` der echte Treiber-Pfad) und der MSVC-Build-Helfer
 > `build-winafl-harness.ps1`. Offen (bewusst, braucht die Lab-VM): DynamoRIO im
 > Gast + Orchestrator-Lauf unter `drrun` mit Bergen von `coverage_dir`.
+>
+> Zum Live-Bringen und zu echter Kernel-Coverage: siehe
+> [`windows-coverage-options.md`](windows-coverage-options.md). Kurz: Dieser Host
+> ist **AMD (kein Intel PT)** -> **kAFL/Nyx unmoeglich**; drcov bleibt flach
+> (User-Mode-Harness). Echte Kernel-Coverage auf AMD nur ueber QEMU-TCG+Plugin
+> (langsam) oder Breakpoint-Coverage aus der PDB.
 
 - WinAFL/DynamoRIO-`drcov`-Harness (`winafl-harness.md`),
   `coverage_backend: drcov`, `coverage_dir`. Erst wenn Crash-Finden steht.
