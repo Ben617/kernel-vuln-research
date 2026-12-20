@@ -12,13 +12,18 @@ User-Mode-Programm, das genau einen Testfall per `DeviceIoControl` an den
 Zieltreiber schickt; DynamoRIOs `drcov`-Tool schreibt dabei pro Lauf eine
 `*.log` mit den durchlaufenen Basic-Blocks.
 
-Beispiel-Harness (Pseudocode, `harness.exe <input-file>`):
+Fertiges Harness liegt bei: [`harness.c`](harness.c) (`harness.exe <input-file>`:
+Datei lesen, Geraet oeffnen, ein `DeviceIoControl`, schliessen). Bauen mit MSVC
+in der Lab-VM ueber [`build-winafl-harness.ps1`](build-winafl-harness.ps1):
 
-```c
-// oeffnet \\.\MyDriver, liest input-file, ein DeviceIoControl, fertig.
-HANDLE h = CreateFileW(L"\\\\.\\MyDriver", ...);
-DeviceIoControl(h, CODE, buf, len, out, sizeof(out), &ret, NULL);
+```powershell
+.\build-winafl-harness.ps1                      # HEVD-Defaults
+.\build-winafl-harness.ps1 -Ioctl 0x22200B      # anderen CTL_CODE einkompilieren
 ```
+
+Geraet und CTL_CODE gehen auch zur Laufzeit ohne Neubau (`$env:HARNESS_DEVICE`,
+`$env:HARNESS_IOCTL`). Das Harness ist auf `-target_method fuzz` ausgelegt
+(WinAFL persistent mode, s.u.).
 
 Pro Testfall unter drcov ausfuehren (schreibt `drcov.harness.<pid>.log`):
 

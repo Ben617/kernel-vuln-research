@@ -122,6 +122,16 @@ liegen in `main.py`, nicht in `ssh.py`.
   Auto-Config -> Fuzzing-Schleife wie unter Linux.
 
 ### W4 — Coverage (optional, spaeter)
+
+> Gebaut: drcov-Leser `src/kvr/targets/_winafl.py` + Config
+> (`coverage_backend: none|winafl|kafl`, `coverage_dir`, `coverage_module`) +
+> Anbindung in `targets/windows.py` + Runbook `winafl-harness.md` (Commit
+> cac6824). Dazu jetzt das echte Harness `virtualisation/scripts/harness.c`
+> (ein `DeviceIoControl` pro Eingabe; lokal mit gcc baubar/testbar ueber den
+> Dry-Run-Pfad, unter `_WIN32` der echte Treiber-Pfad) und der MSVC-Build-Helfer
+> `build-winafl-harness.ps1`. Offen (bewusst, braucht die Lab-VM): DynamoRIO im
+> Gast + Orchestrator-Lauf unter `drrun` mit Bergen von `coverage_dir`.
+
 - WinAFL/DynamoRIO-`drcov`-Harness (`winafl-harness.md`),
   `coverage_backend: drcov`, `coverage_dir`. Erst wenn Crash-Finden steht.
 
