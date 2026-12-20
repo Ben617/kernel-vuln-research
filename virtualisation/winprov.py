@@ -92,7 +92,7 @@ def driver_remote_path(driver_script: str) -> str:
     return f"C:/Users/kvr/{PurePath(driver_script).name}"
 
 
-def driver_setup_cmd(remote_path: str) -> str:
+def driver_setup_cmd(remote_path: str, verifier: bool = False) -> str:
     """Hochgeladenes Treiber-Setup-Skript im Gast ausfuehren (PowerShell).
 
     ``Set-ExecutionPolicy -Scope Process Bypass``: die per scp hochgeladene .ps1
@@ -101,8 +101,21 @@ def driver_setup_cmd(remote_path: str) -> str:
     Admin, ist nicht persistent, und das Skript laeuft in DIESER Session, sodass
     seine Fehler (throw / ErrorActionPreference=Stop) als Exit != 0 durchschlagen
     und der Orchestrator einen Fehlschlag erkennt.
+
+    ``verifier=True`` haengt ``-Verifier`` an: das Setup-Skript schaltet dann
+    Driver Verifier /standard scharf und setzt HEVD auf Auto-Start (laedt nach
+    dem Reboot unter Verifier). Den Reboot loest der Orchestrator aus.
     """
+    arg = " -Verifier" if verifier else ""
     return _ps(
         "Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; "
-        f"& '{remote_path}'"
+        f"& '{remote_path}'{arg}"
     )
+
+
+def reboot_cmd() -> str:
+    """Gast per PowerShell neu starten (SSH bricht dabei ab -> danach rewait).
+
+    Fuer den Driver-Verifier-Pfad: Verifier /standard armt erst nach einem Boot.
+    """
+    return _ps("Restart-Computer -Force")

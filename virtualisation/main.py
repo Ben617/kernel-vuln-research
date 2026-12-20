@@ -353,6 +353,7 @@ def orchestrate(
     keep: bool = False,
     pubkey_path: str | None = None,
     driver_script: str | None = None,
+    driver_verifier: bool = False,
     kernel_debs: list[str] | None = None,
     snapshot: bool = False,
     restore_rounds: int = 0,
@@ -472,7 +473,26 @@ def orchestrate(
         if is_win:
             remote_drv = winprov.driver_remote_path(driver_script)
             record(ssh.copy_in(guest, runner, driver_script, remote_drv))
-            record(ssh.run_in_guest(guest, runner, winprov.driver_setup_cmd(remote_drv)))
+            record(ssh.run_in_guest(
+                guest, runner,
+                winprov.driver_setup_cmd(remote_drv, verifier=driver_verifier),
+            ))
+            # Driver Verifier /standard armt erst nach einem Reboot; danach laedt
+            # HEVD (start=auto) unter Verifier. Der Reboot trennt SSH -> erneut
+            # warten, bis der Gast wieder erreichbar ist.
+            if driver_verifier and not dry_run:
+                steps.append(ssh.run_in_guest(guest, runner, winprov.reboot_cmd()))
+                ssh_sleep(10)
+                if not ssh.wait_for_ssh(guest, runner, sleep=ssh_sleep):
+                    steps.append(CmdResult(
+                        ["<wait_for_ssh:post-verifier-reboot>"], 1, "",
+                        "Gast nach Verifier-Reboot nicht erreichbar",
+                    ))
+                    if not keep:
+                        steps += backend.destroy(guest)
+                    return OrchestrationResult(
+                        backend.name, steps, results_dir, ok=False,
+                    )
         else:
             remote_drv = f"/tmp/{Path(driver_script).name}"
             record(ssh.copy_in(guest, runner, driver_script, remote_drv))
@@ -611,6 +631,7 @@ def orchestrate_parallel(
     keep: bool = False,
     pubkey_path: str | None = None,
     driver_script: str | None = None,
+    driver_verifier: bool = False,
     kernel_debs: list[str] | None = None,
     snapshot: bool = False,
     restore_rounds: int = 0,
@@ -639,6 +660,7 @@ def orchestrate_parallel(
         return orchestrate(
             make_backend(runner), guest, pipeline, runner, project_root, out,
             keep=keep, pubkey_path=pubkey_path, driver_script=driver_script,
+            driver_verifier=driver_verifier,
             kernel_debs=kernel_debs, snapshot=snapshot,
             restore_rounds=restore_rounds, ephemeral_disk=ephemeral_disk,
             ssh_sleep=ssh_sleep, dry_run=dry_run, tarball_path=tb,
@@ -761,6 +783,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--driver-setup", default=None,
                    help="Shell-Skript, das im Gast (nach evtl. Kernel-Reboot) laeuft, "
                         "z.B. virtualisation/scripts/setup-vuln-mod.sh.")
+    p.add_argument("--driver-verifier", action="store_true",
+                   help="Windows: Driver Verifier /standard auf HEVD.sys scharf "
+                        "schalten (Special Pool &c.). Reicht -Verifier ans "
+                        "Setup-Skript und rebootet den Gast, damit Verifier armt. "
+                        "Nur mit --driver-setup (setup-hevd-win.ps1).")
     p.add_argument("--kernel-deb", action="append", default=None, dest="kernel_deb",
                    metavar="DEB",
                    help="KASAN/KCOV-Kernel-.deb; wird im Gast installiert, danach rebootet. "
@@ -844,6 +871,7 @@ def main(argv: list[str] | None = None) -> int:
         build_backend, make_runner, guest, pipeline, args.parallel,
         project_root=args.project_root, results_dir=args.results, keep=args.keep,
         pubkey_path=pubkey_path, driver_script=args.driver_setup,
+        driver_verifier=args.driver_verifier,
         kernel_debs=args.kernel_deb,
         snapshot=args.snapshot or args.restore_rounds > 0,
         restore_rounds=args.restore_rounds,

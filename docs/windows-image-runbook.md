@@ -171,6 +171,26 @@ der `WindowsTarget` erkennt den Crash daran (`MinidumpWatcher`) und `kvr triage`
 `kvr report` machen daraus Crash-Datensaetze. `vm-results/serial.log` bleibt bei
 abgeschaltetem Kernel-Debugging leer (s. Stolpersteine).
 
+### Driver Verifier (optional, empfohlen)
+
+`--driver-verifier` schaltet **Driver Verifier /standard** auf HEVD.sys scharf
+(Special Pool, Force IRQL, Pool Tracking u.a.) — Pool-Overflows &c. werden sofort
+als Bugcheck gefangen, statt evtl. unbemerkt zu bleiben:
+
+```bash
+.venv/bin/python -m virtualisation.main --os windows \
+  --image iso/windows10.vmdk --backend virtualbox --ssh-key ~/.ssh/kvr_vm \
+  --driver-setup virtualisation/scripts/setup-hevd-win.ps1 \
+  --driver-verifier --iterations 5000
+```
+
+Verifier armt erst nach einem **Reboot**. Das Setup-Skript bekommt `-Verifier`,
+schaltet Verifier scharf und setzt HEVD auf **Auto-Start**; der Orchestrator
+rebootet den Gast danach und wartet erneut auf SSH — beim Boot laedt HEVD dann
+unter Verifier. Nur mit `--driver-setup` sinnvoll und nur gegen das absichtlich
+verwundbare HEVD im Labor. Erwartung: mehr/fruehere Bugchecks, also mehr
+Minidumps auf demselben Weg wie oben.
+
 **Wichtig:** Waehrend eines Orchestrator-Laufs die Build-VM `kvr-win-build`
 ausgeschaltet lassen — der Lauf klont dieselbe `iso/windows10.vmdk`, und ein
 laufender Zugriff wuerde das Medium sperren.

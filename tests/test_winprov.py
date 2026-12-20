@@ -69,3 +69,17 @@ def test_driver_remote_path_and_setup_cmd():
         "Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force; "
         "& 'C:/Users/kvr/setup-hevd-win.ps1'"
     )
+
+
+def test_driver_setup_cmd_verifier_appends_switch():
+    p = "C:/Users/kvr/setup-hevd-win.ps1"
+    assert winprov.driver_setup_cmd(p, verifier=False).endswith("setup-hevd-win.ps1'")
+    assert winprov.driver_setup_cmd(p, verifier=True).endswith(
+        "setup-hevd-win.ps1' -Verifier"
+    )
+
+
+def test_reboot_cmd_is_powershell_restart():
+    assert winprov.reboot_cmd() == (
+        "$ErrorActionPreference='Stop'; Restart-Computer -Force"
+    )

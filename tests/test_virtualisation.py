@@ -258,6 +258,39 @@ def test_orchestrate_windows_skips_cloudinit_and_uses_powershell(tmp_path):
     assert any("C:/Windows/Minidump" in line for line in flat)
 
 
+def test_orchestrate_windows_driver_verifier_reboots_and_passes_switch(tmp_path):
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    guest = GuestConfig(image="windows10.vmdk", name="w", ssh_port=2222)
+    result = orchestrate(
+        backend, guest, ToolPipeline(os_name="windows", remote_dir="C:/Users/kvr/kvr"),
+        runner, project_root=".", results_dir=str(tmp_path / "out"),
+        driver_script="virtualisation/scripts/setup-hevd-win.ps1",
+        driver_verifier=True, ssh_sleep=lambda _: None,
+    )
+    assert result.ok
+    joined = "\n".join(" ".join(c) for c in runner.calls)
+    # -Verifier wird ans Setup-Skript gereicht ...
+    assert "setup-hevd-win.ps1' -Verifier" in joined
+    # ... und der Gast wird neu gestartet (Verifier armt erst nach Reboot).
+    assert "Restart-Computer -Force" in joined
+
+
+def test_orchestrate_windows_without_verifier_does_not_reboot(tmp_path):
+    runner = RecordingRunner()
+    backend = get_backend("virtualbox", runner=runner)
+    guest = GuestConfig(image="windows10.vmdk", name="w", ssh_port=2222)
+    orchestrate(
+        backend, guest, ToolPipeline(os_name="windows", remote_dir="C:/Users/kvr/kvr"),
+        runner, project_root=".", results_dir=str(tmp_path / "out"),
+        driver_script="virtualisation/scripts/setup-hevd-win.ps1",
+        ssh_sleep=lambda _: None,
+    )
+    joined = "\n".join(" ".join(c) for c in runner.calls)
+    assert "-Verifier" not in joined
+    assert "Restart-Computer" not in joined
+
+
 def test_harvest_serial_crashes_windows_uses_bugcheck_parser(tmp_path):
     serial = tmp_path / "serial.log"
     serial.write_text(

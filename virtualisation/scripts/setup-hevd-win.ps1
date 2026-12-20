@@ -25,7 +25,12 @@ param(
     # Fuers Fuzzing die VERWUNDBARE Variante bauen ("Secure" ist die gepatchte).
     [string]$Config = "Release Vulnerable",
     [string]$Platform = "x64",
-    [string]$ServiceName = "HEVD"
+    [string]$ServiceName = "HEVD",
+    # Driver Verifier /standard auf HEVD.sys scharf schalten (Special Pool &c.).
+    # Verifier armt erst NACH einem Reboot; mit -Verifier wird HEVD daher auf
+    # Auto-Start gesetzt (laedt beim naechsten Boot unter Verifier) statt sofort
+    # gestartet. Den Reboot loest der Orchestrator aus (--driver-verifier).
+    [switch]$Verifier
 )
 $ErrorActionPreference = "Stop"
 # Fortschrittsbalken aus: in einer nicht-interaktiven Sitzung (SSH/Orchestrator)
@@ -152,14 +157,34 @@ if (-not $signtool) { throw "signtool.exe (WDK/SDK) nicht gefunden." }
 & $signtool.FullName sign /v /sm /s My /sha1 $cert.Thumbprint /fd SHA256 $sysPath
 if ($LASTEXITCODE -ne 0) { throw "signtool schlug fehl (Exit $LASTEXITCODE)." }
 
-# 5) Als Kernel-Dienst anlegen und starten (ersetzt einen alten Dienst).
+# 5) Als Kernel-Dienst anlegen (ersetzt einen alten Dienst).
+# Ohne Verifier: demand-Start + sofort laden (bisheriges Verhalten).
+# Mit Verifier: auto-Start, NICHT jetzt starten - Driver Verifier armt erst nach
+# einem Reboot; HEVD laedt dann beim Boot unter Verifier. Sofort zu starten wuerde
+# HEVD ohne Verifier laden und der Reboot setzt es ohnehin zurueck.
+$startMode = if ($Verifier) { "auto" } else { "demand" }
 sc.exe stop $ServiceName | Out-Null
 sc.exe delete $ServiceName | Out-Null
-sc.exe create $ServiceName type= kernel start= demand binPath= $sysPath
-sc.exe start $ServiceName
-if ($LASTEXITCODE -ne 0) {
-    throw "sc start $ServiceName schlug fehl (Exit $LASTEXITCODE) - Test-Signing aktiv? bcdedit pruefen."
-}
+sc.exe create $ServiceName type= kernel start= $startMode binPath= $sysPath
+if ($LASTEXITCODE -ne 0) { throw "sc create $ServiceName schlug fehl (Exit $LASTEXITCODE)." }
 
-Write-Host "HEVD geladen. Device: \\.\HackSysExtremeVulnerableDriver"
+if ($Verifier) {
+    # Driver Verifier /standard: Special Pool, Force IRQL, Pool Tracking, I/O-
+    # Pruefung u.a. - faengt z.B. Pool-Overflows sofort als Bugcheck. Persistent
+    # (Registry), wird beim naechsten Boot scharf. Nur im Labor gegen das
+    # absichtlich verwundbare HEVD.
+    verifier.exe /standard /driver HEVD.sys | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "verifier /standard schlug fehl (Exit $LASTEXITCODE)."
+    }
+    Write-Host "Driver Verifier /standard fuer HEVD.sys scharf (Special Pool &c.)."
+    Write-Host "HEVD auf Auto-Start gesetzt; laedt nach dem Reboot unter Verifier."
+    Write-Host "REBOOT noetig, damit Verifier armt (uebernimmt der Orchestrator)."
+} else {
+    sc.exe start $ServiceName
+    if ($LASTEXITCODE -ne 0) {
+        throw "sc start $ServiceName schlug fehl (Exit $LASTEXITCODE) - Test-Signing aktiv? bcdedit pruefen."
+    }
+    Write-Host "HEVD geladen. Device: \\.\HackSysExtremeVulnerableDriver"
+}
 Write-Host "kvr target.windows.driver_symlink = \\.\HackSysExtremeVulnerableDriver"
